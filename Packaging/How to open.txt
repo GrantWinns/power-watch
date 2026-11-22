@@ -1,0 +1,31 @@
+POWER WATCH: INSTALLATION
+
+1. Drag "Power Watch" to the Applications folder.
+2. Open Power Watch from Applications or from Spotlight.
+
+FIRST START: macOS STOPS THE APP
+
+Power Watch does not have an Apple registration.
+Thus, macOS shows this message: "Apple could not verify Power Watch".
+
+To open the app:
+1. Click "Done".
+2. Open System Settings > Privacy & Security.
+3. Scroll down to the message "Power Watch was blocked".
+4. Click "Open Anyway".
+5. Type your Mac password.
+6. Click "Open Anyway" again.
+
+Do this procedure one time only.
+
+FUNCTION
+
+Power Watch shows the power (watts) that the charger supplies to the Mac.
+- Menu bar (top right): shows the power now. Click it to see a short summary.
+- Main window: shows the power in, the power to the battery and the power that the Mac uses.
+- Chart: shows the power during the last 1 minute to 6 hours.
+- Power Watch starts when you log in. To stop this, set "Open at login" to off.
+
+REQUIREMENTS
+- A Mac with a battery (MacBook)
+- macOS 14 Sonoma or later
