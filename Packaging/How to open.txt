@@ -23,8 +23,15 @@ FUNCTION
 Power Watch shows the power (watts) that the charger supplies to the Mac.
 - Menu bar (top right): shows the power now. Click it to see a short summary.
 - Main window: shows the power in, the power to the battery and the power that the Mac uses.
-- Chart: shows the power during the last 1 minute to 6 hours.
-- Power Watch starts when you log in. To stop this, set "Open at login" to off.
+- Chart: shows the power during the last 1 minute to 24 hours.
+- AI agents: shows the power that AI agents (for example Claude Code and Codex) use.
+- Keep awake: keeps the Mac awake for a time, or while AI agents work.
+- Backpack mode: keeps the Mac awake and online with the lid closed.
+  macOS asks for your password. Sleep comes back automatically when the mode ends,
+  when the battery is at 15%, when the Mac is too hot, or when Power Watch quits.
+- Power Watch starts when you log in. To stop this, open Settings and set "Open at login" to off.
+
+CAUTION: A Mac that works in a closed bag can get hot.
 
 REQUIREMENTS
 - A Mac with a battery (MacBook)

@@ -23,7 +23,7 @@ iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 # App: one binary for each chip, joined into a universal binary
 for arch in arm64 x86_64; do
   xcrun swiftc -O -swift-version 5 -parse-as-library -target $arch-apple-macos14.0 \
-    Sources/PowerWatch.swift -o build/PowerWatch-$arch
+    Sources/*.swift -o build/PowerWatch-$arch
 done
 lipo -create build/PowerWatch-arm64 build/PowerWatch-x86_64 -output "$APP/Contents/MacOS/PowerWatch"
 
