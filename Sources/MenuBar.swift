@@ -52,10 +52,15 @@ struct MenuBarPanel: View {
 
             if let r {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(r.statusText).font(.callout).foregroundStyle(r.statusColor)
+                    Label {
+                        Text(r.statusText).foregroundStyle(.primary)
+                    } icon: {
+                        Image(systemName: r.statusSymbol).foregroundStyle(r.statusColor)
+                    }
+                    .font(.callout.weight(.medium))
                     if let c = r.charger, c.watts > 0 {
                         Text([c.name ?? "\(c.watts) W charger", c.contract].compactMap { $0 }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                     }
                 }
 
@@ -68,14 +73,11 @@ struct MenuBarPanel: View {
                 }
 
                 HStack {
-                    Label("\(watts(abs(r.battery))) W \(r.battery >= 0 ? "battery" : "from battery")", systemImage: "circle.fill")
-                        .foregroundStyle(batteryColor)
+                    DotText(color: batteryColor, text: "\(watts(abs(r.battery))) W \(r.battery >= 0 ? "into battery" : "from battery")")
                     Spacer()
-                    Label("\(watts(r.mac)) W Mac", systemImage: "circle.fill")
-                        .foregroundStyle(macColor)
+                    DotText(color: macColor, text: "\(watts(r.mac)) W Mac")
                 }
-                .font(.caption)
-                .labelStyle(DotLabelStyle())
+                .font(.callout)
                 .monospacedDigit()
             }
 
@@ -101,7 +103,9 @@ struct MenuBarPanel: View {
             }
         }
         .padding(16)
-        .frame(width: 300)
+        .frame(width: 320)
+        // Solid background: the default see-through material makes text hard to read on some wallpapers.
+        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { monitor.viewAppeared() }
         .onDisappear { monitor.viewDisappeared() }
     }
@@ -112,6 +116,18 @@ struct MenuBarPanel: View {
             return "Since \(since): \(wattHours(s.energyIn)) Wh in · peak \(watts(s.peak)) W"
         }
         return "Since \(since): \(wattHours(s.energyBattery)) Wh used · average \(watts(s.average)) W"
+    }
+}
+
+/// Colored dot with primary-color text (color is only on the dot, for contrast).
+struct DotText: View {
+    let color: Color
+    let text: String
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(text).foregroundStyle(.primary)
+        }
     }
 }
 

@@ -11,9 +11,13 @@ struct KeepAwakeSection: View {
         let a = monitor.awake
         VStack(alignment: .leading, spacing: compact ? 8 : 10) {
             HStack {
-                Label("Keep awake", systemImage: a.isAwake ? "cup.and.saucer.fill" : "moon.zzz.fill")
-                    .font(compact ? .callout.weight(.semibold) : .headline)
-                    .foregroundStyle(a.isAwake ? Color.accentColor : .secondary)
+                Label {
+                    Text("Keep awake").foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: a.isAwake ? "cup.and.saucer.fill" : "moon.zzz.fill")
+                        .foregroundStyle(a.isAwake ? Color.accentColor : .secondary)
+                }
+                .font(.headline)
                 Spacer()
                 Picker("Keep awake", selection: Binding(get: { a.mode }, set: { a.setMode($0) })) {
                     ForEach(AwakeMode.allCases) { Text($0.title).tag($0) }
@@ -44,7 +48,7 @@ struct KeepAwakeSection: View {
                     .foregroundStyle(a.network.online ? Color.secondary : warningColor)
                     .help(a.network.online ? "The Mac is online" : "The Mac is not connected to a network")
             }
-            .font(.caption)
+            .font(.callout)
 
             if let reason = a.stopReason {
                 Text("Stopped: \(reason)")
@@ -83,13 +87,16 @@ struct AgentsSection: View {
         let agents = monitor.agents
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
             HStack(alignment: .firstTextBaseline) {
-                Label("AI agents", systemImage: "sparkles")
-                    .font(compact ? .callout.weight(.semibold) : .headline)
-                    .foregroundStyle(aiColor)
+                Label {
+                    Text("AI agents").foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: "sparkles").foregroundStyle(aiColor)
+                }
+                .font(.headline)
                 Spacer()
                 if !agents.isEmpty {
                     Text("\(agentWatts(monitor.agentWatts)) W")
-                        .font(compact ? .callout.weight(.semibold) : .title3.weight(.semibold))
+                        .font(.title3.weight(.semibold))
                         .monospacedDigit()
                 }
             }
@@ -119,7 +126,7 @@ struct AgentsSection: View {
                             .monospacedDigit()
                             .frame(minWidth: 48, alignment: .trailing)
                     }
-                    .font(.caption)
+                    .font(.callout)
                     .help("\(g.name): \(g.processes) processes, \(Int(g.cpu.rounded()))% processor")
                 }
                 if !compact, monitor.current?.mac ?? 0 > 0 {
