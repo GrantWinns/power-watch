@@ -407,6 +407,7 @@ enum Prefs {
     static let agentIdle = "agentIdleMinutes"
     static let keepDisplay = "keepDisplayOn"
     static let minBattery = "minBattery"
+    static let requireHotspot = "requireHotspot"
 
     static func set(_ value: Any, _ key: String) { UserDefaults.standard.set(value, forKey: key) }
 }

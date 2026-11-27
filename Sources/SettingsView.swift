@@ -54,6 +54,7 @@ struct SettingsView: View {
                     ForEach([2, 5, 10, 15, 30, 60], id: \.self) { Text("\($0) min").tag($0) }
                 }
                 Toggle("Keep the display on too", isOn: $awake.keepDisplayOn)
+                Toggle("Warn when Backpack mode is on without a phone hotspot", isOn: $awake.requireHotspot)
                 Text("\"While AI agents work\" keeps the Mac awake until no agent uses the processor for this time. In Backpack mode, the Mac then sleeps to save the battery.")
                     .font(.caption).foregroundStyle(.secondary)
             }

@@ -6,7 +6,7 @@ struct MenuBarLabel: View {
 
     var body: some View {
         // The menu bar shows only one image and one text from a label, so draw everything as one image.
-        Image(nsImage: menuBarImage(symbol: monitor.menuSymbol, text: monitor.menuText, badge: badge))
+        Image(nsImage: menuBarImage(symbol: monitor.menuSymbol, text: monitor.menuText, badges: badges))
             .accessibilityLabel([monitor.menuText, badgeName].compactMap { $0 }.joined(separator: ", "))
         .onReceive(NotificationCenter.default.publisher(for: .openMainWindow)) { _ in
             open(openWindow, id: "main")
@@ -18,12 +18,14 @@ struct MenuBarLabel: View {
 }
 
 extension MenuBarLabel {
-    private var badge: String? {
-        if monitor.awake.lidArmed { return "backpack.fill" }
-        if monitor.awake.isAwake { return "cup.and.saucer.fill" }
-        return nil
+    private var badges: [String] {
+        if monitor.awake.hotspotWarning { return ["backpack.fill", "wifi.exclamationmark"] }
+        if monitor.awake.lidArmed { return ["backpack.fill"] }
+        if monitor.awake.isAwake { return ["cup.and.saucer.fill"] }
+        return []
     }
     private var badgeName: String? {
+        if monitor.awake.hotspotWarning { return "Backpack mode on, not on a phone hotspot" }
         if monitor.awake.lidArmed { return "Backpack mode on" }
         if monitor.awake.isAwake { return "Keep awake on" }
         return nil
@@ -32,11 +34,11 @@ extension MenuBarLabel {
 
 /// Renders the menu bar item (status icon, value, keep-awake badge) as one template image.
 @MainActor
-func menuBarImage(symbol: String, text: String, badge: String?) -> NSImage {
+func menuBarImage(symbol: String, text: String, badges: [String]) -> NSImage {
     let content = HStack(spacing: 4) {
         Image(systemName: symbol)
         if !text.isEmpty { Text(text).monospacedDigit() }
-        if let badge {
+        ForEach(badges, id: \.self) { badge in
             Image(systemName: badge)
                 .padding(.leading, text.isEmpty ? 0 : 1)
         }

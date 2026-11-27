@@ -43,6 +43,7 @@ struct NetworkState: Equatable {
     var online = false
     var kind = "Offline"       // Wi-Fi, Ethernet, iPhone hotspot, …
     var symbol = "network.slash"
+    var hotspot = false        // phone hotspot (iPhone or Android)
 }
 
 @Observable
@@ -60,6 +61,15 @@ final class AwakeController {
     private(set) var network = NetworkState()
     /// Agents count as working until this many seconds after their last activity.
     @ObservationIgnored var agentGrace: TimeInterval = 600
+    @ObservationIgnored private var hotspotNotified = false
+
+    /// Warn while Backpack mode is on and the Mac is not on a phone hotspot.
+    var requireHotspot: Bool {
+        didSet { Prefs.set(requireHotspot, Prefs.requireHotspot) }
+    }
+
+    /// Backpack mode is on, but the Mac is not on a phone hotspot: it goes offline when you leave this network.
+    var hotspotWarning: Bool { lidArmed && requireHotspot && !network.hotspot }
 
     var keepDisplayOn: Bool {
         didSet { Prefs.set(keepDisplayOn, Prefs.keepDisplay); refreshAssertion(force: true) }
@@ -80,6 +90,7 @@ final class AwakeController {
         let d = UserDefaults.standard
         keepDisplayOn = d.bool(forKey: Prefs.keepDisplay)
         minBattery = d.object(forKey: Prefs.minBattery) as? Int ?? 15
+        requireHotspot = d.object(forKey: Prefs.requireHotspot) as? Bool ?? true
         root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         readSystem()
 
@@ -141,6 +152,17 @@ final class AwakeController {
         if lidArmed, !sleepDisabled {
             lidArmed = false
             if stopReason == nil { stopReason = "Lid-closed mode stopped" }
+        }
+        // One notification each time Backpack mode is on without a hotspot. The banner and the
+        // menu bar badge stay until this is corrected.
+        if hotspotWarning, !hotspotNotified {
+            hotspotNotified = true
+            Notifier.post(id: "hotspot", title: "Backpack mode: no phone hotspot",
+                          body: network.online
+                            ? "The Mac is on \(network.kind). It goes offline when you leave. Connect to your phone hotspot before you close the lid."
+                            : "The Mac is offline. Connect to your phone hotspot before you close the lid.")
+        } else if !hotspotWarning {
+            hotspotNotified = false
         }
         refreshAssertion()
     }
@@ -270,17 +292,37 @@ extension NetworkState {
     init(_ path: NWPath) {
         guard path.status == .satisfied else { self.init(); return }
         if path.usesInterfaceType(.wifi) {
-            // An iPhone hotspot shows as an "expensive" Wi-Fi network.
-            if path.isExpensive { self.init(online: true, kind: "Phone hotspot", symbol: "personalhotspot") }
-            else { self.init(online: true, kind: "Wi-Fi", symbol: "wifi") }
+            // macOS marks iPhone and Android hotspots as "expensive". An iPhone hotspot also gives
+            // the Mac an address in 172.20.10.0/28.
+            let wifi = path.availableInterfaces.first { $0.type == .wifi }?.name
+            if path.isExpensive || wifi.map(isIPhoneHotspotAddress) == true {
+                self.init(online: true, kind: "Phone hotspot", symbol: "personalhotspot", hotspot: true)
+            } else {
+                self.init(online: true, kind: "Wi-Fi", symbol: "wifi")
+            }
         } else if path.usesInterfaceType(.wiredEthernet) {
             self.init(online: true, kind: "Ethernet", symbol: "cable.connector")
         } else if path.usesInterfaceType(.cellular) || path.isExpensive {
-            self.init(online: true, kind: "Phone hotspot", symbol: "personalhotspot")
+            self.init(online: true, kind: "Phone hotspot", symbol: "personalhotspot", hotspot: true)
         } else {
             self.init(online: true, kind: "Online", symbol: "network")
         }
     }
+}
+
+/// True if the interface has an IPv4 address in 172.20.10.0/28 (the iPhone Personal Hotspot network).
+func isIPhoneHotspotAddress(_ interface: String) -> Bool {
+    var list: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&list) == 0, let first = list else { return false }
+    defer { freeifaddrs(list) }
+    for p in sequence(first: first, next: { $0.pointee.ifa_next }) {
+        let a = p.pointee
+        guard let addr = a.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET),
+              String(cString: a.ifa_name) == interface else { continue }
+        let ip = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+        if ip & 0xFFFF_FFF0 == 0xAC14_0A00 { return true }   // 172.20.10.0/28
+    }
+    return false
 }
 
 private extension Double {

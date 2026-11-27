@@ -18,6 +18,7 @@ struct KeepAwakeSection: View {
                         .foregroundStyle(a.isAwake ? Color.accentColor : .secondary)
                 }
                 .font(.headline)
+                InfoTip(text: "Keeps the Mac awake when you do not use it. The lid must stay open; for a closed lid, also turn on Backpack mode. Select how long: while AI agents work, for 1, 3 or 8 hours, or until you turn it off.")
                 Spacer()
                 Picker("Keep awake", selection: Binding(get: { a.mode }, set: { a.setMode($0) })) {
                     ForEach(AwakeMode.allCases) { Text($0.title).tag($0) }
@@ -25,11 +26,15 @@ struct KeepAwakeSection: View {
                 .labelsHidden()
                 .fixedSize()
                 .controlSize(compact ? .small : .regular)
+                .help("Keeps the Mac awake when you do not use it. The lid must stay open; for a closed lid, also turn on Backpack mode. Select how long: while AI agents work, for 1, 3 or 8 hours, or until you turn it off.")
             }
 
             Toggle(isOn: Binding(get: { a.lidArmed }, set: { a.setLidMode($0) })) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Label("Backpack mode", systemImage: "backpack.fill")
+                    HStack(spacing: 4) {
+                        Label("Backpack mode", systemImage: "backpack.fill")
+                        InfoTip(text: "Keeps the Mac awake and online with the lid closed, so AI agents keep working in your bag. Connect to your phone hotspot first. macOS asks for your password. Sleep comes back automatically when the mode ends, when the battery gets to the limit in Settings, when the Mac gets too hot, or when Power Watch quits.")
+                    }
                     if !compact {
                         Text("Keep running with the lid closed. Asks for your password.")
                             .font(.caption).foregroundStyle(.secondary)
@@ -38,15 +43,21 @@ struct KeepAwakeSection: View {
             }
             .toggleStyle(.switch)
             .controlSize(compact ? .small : .regular)
-            .help("macOS sleeps when you close the lid. Backpack mode stops this, so AI agents keep working and the Mac stays online. Sleep comes back when you turn it off, when Power Watch quits, when the battery gets to \(a.minBattery)%, or when the Mac gets too hot.")
+            .help("Keeps the Mac awake and online with the lid closed, so AI agents keep working in your bag. Connect to your phone hotspot first. macOS asks for your password. Sleep comes back automatically when the mode ends, when the battery gets to the limit in Settings, when the Mac gets too hot, or when Power Watch quits.")
+
+            if a.hotspotWarning {
+                HotspotWarning(online: a.network.online, kind: a.network.kind, compact: compact)
+            }
 
             HStack(spacing: 10) {
                 Text(a.statusText)
                     .foregroundStyle(a.isAwake ? .primary : .secondary)
                 Spacer()
                 Label(a.network.kind, systemImage: a.network.symbol)
-                    .foregroundStyle(a.network.online ? Color.secondary : warningColor)
-                    .help(a.network.online ? "The Mac is online" : "The Mac is not connected to a network")
+                    .foregroundStyle(a.hotspotWarning || !a.network.online ? warningColor : Color.secondary)
+                    .help(a.network.hotspot ? "The Mac is on a phone hotspot. It stays online when you leave."
+                          : a.network.online ? "The Mac is online, but not on a phone hotspot"
+                          : "The Mac is not connected to a network")
             }
             .font(.callout)
 
@@ -70,7 +81,7 @@ struct KeepAwakeSection: View {
             }
 
             if a.lidArmed, !compact {
-                Text("Before you close the lid: connect to Wi-Fi or your phone hotspot. Do not put the Mac in a closed bag for a long time if it is very busy.")
+                Text("Do not keep a very busy Mac in a closed bag for a long time. It can get hot.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -141,3 +152,40 @@ struct AgentsSection: View {
 
 /// Agents often use very little local power (the model runs in the cloud), so show 2 decimals below 1 W.
 func agentWatts(_ w: Double) -> String { watts(w, digits: w < 1 ? 2 : 1) }
+
+/// Small info icon that shows an explanation when you hold the pointer on it.
+struct InfoTip: View {
+    let text: String
+    var body: some View {
+        Image(systemName: "info.circle")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .help(text)
+            .accessibilityLabel(text)
+    }
+}
+
+/// Stays on screen while Backpack mode is on and the Mac is not on a phone hotspot.
+struct HotspotWarning: View {
+    let online: Bool
+    let kind: String
+    var compact = false
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "wifi.exclamationmark").foregroundStyle(warningColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Not on a phone hotspot").font(.callout.weight(.semibold))
+                Text(online
+                     ? "The Mac is on \(kind). When you leave, it goes offline and the AI agents stop. Connect to your phone hotspot before you close the lid."
+                     : "The Mac is offline. Connect to your phone hotspot before you close the lid.")
+                    .font(compact ? .caption : .callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(warningColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(warningColor.opacity(0.5)))
+    }
+}

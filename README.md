@@ -64,7 +64,7 @@ Select a mode in the **Keep awake** menu (main window or menu bar panel):
 
 macOS sleeps when you close the lid. **Backpack mode** stops this. AI agents continue to work, and the Mac stays connected to Wi-Fi or to your phone hotspot. You can close the Mac and put it in your bag.
 
-1. Connect the Mac to Wi-Fi or to your phone hotspot.
+1. Connect the Mac to your phone hotspot. (On home or office Wi-Fi, the Mac goes offline when you leave.)
 2. Select a **Keep awake** mode.
 3. Set **Backpack mode** to on.
 4. Type your Mac password. (macOS asks for it each time.)
@@ -82,6 +82,10 @@ Power Watch turns sleep on again automatically when:
 If the lid is closed at that time, the Mac goes to sleep immediately.
 
 When Keep awake is on, the menu bar shows a cup. When Backpack mode is on, it shows a backpack.
+
+If Backpack mode is on and the Mac is not on a phone hotspot, Power Watch shows a red warning in the window and the menu bar panel, adds a Wi-Fi warning icon to the menu bar, and sends one notification. The warning stays until you connect to a hotspot or set Backpack mode to off. You can turn off this warning in Settings.
+
+Hold the pointer on the ⓘ icons next to **Keep awake** and **Backpack mode** to see a short explanation.
 
 **CAUTION:** A Mac that works in a closed bag can get hot. Do not keep a very busy Mac in a closed bag for a long time.
 
