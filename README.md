@@ -79,6 +79,10 @@ Power Watch turns sleep on again automatically when:
 - the Mac gets too hot
 - Power Watch quits or stops
 
+If the lid is closed at that time, the Mac goes to sleep immediately.
+
+When Keep awake is on, the menu bar shows a cup. When Backpack mode is on, it shows a backpack.
+
 **CAUTION:** A Mac that works in a closed bag can get hot. Do not keep a very busy Mac in a closed bag for a long time.
 
 If sleep stays off (for example, after a restart), Power Watch shows a warning. Click **Turn sleep on**.

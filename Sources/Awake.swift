@@ -13,6 +13,7 @@ import Observation
 //   - Power Watch asks (stop file), quits or crashes
 //   - the battery charge falls to the minimum on battery power
 //   - the time limit ends
+// If the lid is closed at that moment, the watchdog puts the Mac to sleep at once.
 // So sleep never stays off by accident.
 
 enum AwakeMode: String, CaseIterable, Identifiable {
@@ -217,6 +218,12 @@ final class AwakeController {
             /bin/sleep 5
           done
           /usr/bin/pmset -a disablesleep 0
+          # macOS sleeps only when the lid closes. If it is already closed, sleep now,
+          # so the Mac does not stay awake in a bag.
+          if /usr/sbin/ioreg -r -k AppleClamshellState -d 1 | /usr/bin/grep -q 'AppleClamshellState. = Yes'; then
+            /bin/sleep 2
+            /usr/bin/pmset sleepnow
+          fi
         ) >/dev/null 2>&1 &
         """
         if runAsAdmin(script) {
