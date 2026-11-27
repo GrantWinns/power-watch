@@ -5,15 +5,9 @@ struct MenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        HStack {
-            Image(systemName: monitor.menuSymbol)
-            if !monitor.menuText.isEmpty { Text(monitor.menuText) }
-            if monitor.awake.lidArmed {
-                Image(systemName: "backpack.fill")
-            } else if monitor.awake.isAwake {
-                Image(systemName: "cup.and.saucer.fill")
-            }
-        }
+        // The menu bar shows only one image and one text from a label, so draw everything as one image.
+        Image(nsImage: menuBarImage(symbol: monitor.menuSymbol, text: monitor.menuText, badge: badge))
+            .accessibilityLabel([monitor.menuText, badgeName].compactMap { $0 }.joined(separator: ", "))
         .onReceive(NotificationCenter.default.publisher(for: .openMainWindow)) { _ in
             open(openWindow, id: "main")
         }
@@ -21,6 +15,42 @@ struct MenuBarLabel: View {
             open(openWindow, id: "settings")
         }
     }
+}
+
+extension MenuBarLabel {
+    private var badge: String? {
+        if monitor.awake.lidArmed { return "backpack.fill" }
+        if monitor.awake.isAwake { return "cup.and.saucer.fill" }
+        return nil
+    }
+    private var badgeName: String? {
+        if monitor.awake.lidArmed { return "Backpack mode on" }
+        if monitor.awake.isAwake { return "Keep awake on" }
+        return nil
+    }
+}
+
+/// Renders the menu bar item (status icon, value, keep-awake badge) as one template image.
+@MainActor
+func menuBarImage(symbol: String, text: String, badge: String?) -> NSImage {
+    let content = HStack(spacing: 4) {
+        Image(systemName: symbol)
+        if !text.isEmpty { Text(text).monospacedDigit() }
+        if let badge {
+            Image(systemName: badge)
+                .padding(.leading, text.isEmpty ? 0 : 1)
+        }
+    }
+    .font(.system(size: 13, weight: .medium))
+    .foregroundStyle(.black)
+    .frame(height: 18)
+    .fixedSize()
+
+    let renderer = ImageRenderer(content: content)
+    renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+    let image = renderer.nsImage ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage()
+    image.isTemplate = true   // macOS colors it for light/dark menu bars
+    return image
 }
 
 @MainActor
