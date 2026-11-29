@@ -67,8 +67,10 @@ final class PowerReader {
         let battery = volts * amps
         let external = (prop("ExternalConnected") as? Bool) ?? false
         let wall = external ? ((t["SystemPowerIn"] as? NSNumber)?.doubleValue ?? 0) / 1000 : 0
-        var mac = ((t["SystemLoad"] as? NSNumber)?.doubleValue ?? 0) / 1000
-        if mac == 0 { mac = max(wall - battery, 0) }
+        // SystemLoad is a signed value. With a weak or low-voltage source (for example a 5 V "usb host" port)
+        // macOS can report a negative or impossible load. Then use power in minus battery power.
+        let load = ((t["SystemLoad"] as? NSNumber)?.doubleValue ?? 0) / 1000
+        let mac = (load > 0 && load < 500) ? load : max(wall - battery, 0)
 
         func minutes(_ key: String) -> Int? {
             guard let v = number(key)?.intValue, v > 0, v < 65535 else { return nil }

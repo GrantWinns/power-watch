@@ -247,13 +247,21 @@ struct DotLabelStyle: LabelStyle {
 struct WeakChargerBanner: View {
     let reading: PowerReading
     var compact = false
+
+    private var detail: String {
+        if let c = reading.charger, c.watts > 0, c.watts < 15 {
+            return "The Mac gets only \(c.watts) W from this connection\(c.volts.map { " (\(watts($0, digits: 0)) V)" } ?? ""). The battery charge decreases. Connect a USB-C power adapter directly to the Mac, not through a hub, monitor or USB-A port."
+        }
+        return "The Mac uses more power than the charger supplies. The battery charge decreases. Use a charger with more watts, or close apps that use much power."
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(warningColor)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Charger too weak").font(.callout.weight(.semibold))
                 if !compact {
-                    Text("The Mac uses more power than the charger supplies. The battery charge decreases. Use a charger with more watts, or close apps that use much power.")
+                    Text(detail)
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

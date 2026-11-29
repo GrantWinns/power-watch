@@ -117,6 +117,7 @@ final class PowerMonitor {
     @ObservationIgnored private var lastTick: Date?
     @ObservationIgnored private var lastSave = Date.now
     @ObservationIgnored private var drainSince: Date?
+    @ObservationIgnored private var drainStartPercent = 0
     @ObservationIgnored private var weakNotified = false
     @ObservationIgnored private var limitNotified = false
     @ObservationIgnored private let scanner = AgentScanner()
@@ -237,14 +238,17 @@ final class PowerMonitor {
     }
 
     private func updateAlerts(_ r: PowerReading, now: Date) {
-        // Too weak: the charger supplies power, but the battery still goes down for 30 s.
-        let draining = r.external && r.wall > 1 && r.battery < -0.5 && r.percent < 100
+        // Too weak: a charger is connected, but the battery goes down for 2 minutes without a break
+        // and the charge percent does not go up. This includes a charger that supplies 0 W (for example
+        // a 5 V USB port). Short load peaks above the charger power do not count: macOS updates the
+        // battery values only every 30-60 s, so one peak can stay in the readings for a long time.
+        let draining = r.external && r.battery < -0.5 && r.percent < 100
         if draining {
-            if drainSince == nil { drainSince = now }
+            if drainSince == nil { drainSince = now; drainStartPercent = r.percent }
         } else {
             drainSince = nil
         }
-        let weak = drainSince.map { now.timeIntervalSince($0) >= 30 } ?? false
+        let weak = drainSince.map { now.timeIntervalSince($0) >= 120 && r.percent <= drainStartPercent } ?? false
         if weak != weakCharger { weakCharger = weak }
         if weak, !weakNotified {
             weakNotified = true
