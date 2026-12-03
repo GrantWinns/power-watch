@@ -43,10 +43,18 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleURLTypes</key>
+  <array><dict>
+    <key>CFBundleURLName</key><string>local.powerwatch.control</string>
+    <key>CFBundleURLSchemes</key><array><string>powerwatch</string></array>
+  </dict></array>
   <key>NSHumanReadableCopyright</key><string>MIT License</string>
 </dict>
 </plist>
 PLIST
+
+# Command-line control (see README, "Remote control")
+cp Tools/powerwatch "$APP/Contents/Resources/powerwatch"
 
 # Ad-hoc signature (no Apple Developer ID). Required for the app to launch on Apple Silicon.
 codesign --force --deep -s - "$APP"
@@ -57,4 +65,7 @@ codesign --force --deep -s - "$APP"
 pkill -x PowerWatch 2>/dev/null && sleep 1 || true
 rm -rf ~/Applications/"Power Watch.app"
 cp -R "$APP" ~/Applications/
+# Tell macOS about the powerwatch:// links now (it can take a while to see a new app).
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+  -f ~/Applications/"Power Watch.app" 2>/dev/null || true
 echo "Installed: ~/Applications/Power Watch.app"
