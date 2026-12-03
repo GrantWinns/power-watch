@@ -87,6 +87,31 @@ If Backpack mode is on and the Mac is not on a phone hotspot, Power Watch shows 
 
 Hold the pointer on the ⓘ icons next to **Keep awake** and **Backpack mode** to see a short explanation.
 
+### Remote control
+
+You can control Keep awake without the window: from a terminal, a script, Shortcuts or an AI agent.
+
+```sh
+alias powerwatch="$HOME/Applications/Power Watch.app/Contents/Resources/powerwatch"
+
+powerwatch awake 8h       # off | agents | 1h | 3h | 8h | always
+powerwatch backpack on    # on | off
+powerwatch off            # Keep awake and Backpack mode off
+powerwatch status         # print the state
+```
+
+Each command prints the new state. The commands use links, which also work in Shortcuts and in `open`:
+
+| Link | Function |
+| --- | --- |
+| `powerwatch://awake/8h` | Sets the Keep awake mode (`off`, `agents`, `1h`, `3h`, `8h`, `always`). |
+| `powerwatch://backpack/on` | Sets Backpack mode to `on` or `off`. |
+| `powerwatch://off` | Sets Keep awake and Backpack mode to off. |
+
+A link starts Power Watch if it does not run. Power Watch writes its state to `~/Library/Application Support/Power Watch/status.json` after each change.
+
+Backpack mode still asks for your Mac password on the Mac. A link cannot skip this. Thus, set Backpack mode to on before you walk away. Keep awake modes do not need a password.
+
 **CAUTION:** A Mac that works in a closed bag can get hot. Do not keep a very busy Mac in a closed bag for a long time.
 
 If sleep stays off (for example, after a restart), Power Watch shows a warning. Click **Turn sleep on**.
@@ -139,6 +164,7 @@ The source code is in [`Sources/`](Sources/):
 | `Monitor.swift` | Samples, session totals, alerts, history file |
 | `Agents.swift` | Finds AI agent processes and measures their power |
 | `Awake.swift` | Keep awake and Backpack mode |
+| `Remote.swift`, `Tools/powerwatch` | Remote control: `powerwatch://` links, status file, command |
 | `MainView.swift`, `MenuBar.swift`, `SettingsView.swift`, `AwakeViews.swift`, `Components.swift` | User interface |
 | `App.swift` | App start, windows, menu commands |
 

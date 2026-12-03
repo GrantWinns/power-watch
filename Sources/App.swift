@@ -44,6 +44,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
+    // powerwatch:// links (remote control). See Remote.swift.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        urls.forEach(Remote.handle)
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -92,6 +97,7 @@ struct PowerWatchApp: App {
             MainView().environment(monitor)
         }
         .windowResizability(.contentMinSize)
+        .handlesExternalEvents(matching: [])   // a powerwatch:// link must not open a window
         .defaultSize(width: 760, height: 720)
         .commands { AppCommands(monitor: monitor) }
 
@@ -99,6 +105,7 @@ struct PowerWatchApp: App {
             SettingsView().environment(monitor)
         }
         .windowResizability(.contentSize)
+        .handlesExternalEvents(matching: [])
 
         MenuBarExtra {
             MenuBarPanel().environment(monitor)

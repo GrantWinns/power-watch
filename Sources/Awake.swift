@@ -104,6 +104,7 @@ final class AwakeController {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.releaseAll() }
         }
+        Remote.attach(self)
     }
 
     // MARK: User actions
@@ -165,6 +166,7 @@ final class AwakeController {
             hotspotNotified = false
         }
         refreshAssertion()
+        Remote.writeStatus()
     }
 
     func agentsActive(_ now: Date = .now) -> Bool {
