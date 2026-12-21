@@ -43,13 +43,26 @@ enum MenuBarStyle: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .power: "Power in"
-        case .mac: "Power that the Mac uses"
+        case .power: "Live power"
+        case .mac: "Mac usage"
         case .percent: "Battery charge"
-        case .both: "Power in and battery charge"
+        case .both: "Live power and charge"
         case .icon: "Icon only"
         }
     }
+
+    func label(for reading: PowerReading) -> String {
+        let percent = "\(reading.percent)%"
+        guard self != .icon else { return "" }
+        guard self != .percent, !reading.external || reading.telemetry else { return percent }
+        let power = self == .mac ? reading.mac : reading.sourceWatts
+        let watts = "\(Int(power.rounded())) W"
+        return self == .both ? "\(watts) · \(percent)" : watts
+    }
+}
+
+extension PowerReading {
+    var sourceWatts: Double { external ? wall : max(0, -battery) }
 }
 
 /// Totals since the charger was connected (or disconnected), or since the app started.
@@ -272,15 +285,7 @@ final class PowerMonitor {
 
     private func updateMenu() {
         guard let r = current else { return }
-        let power = r.external ? r.wall : r.mac
-        let text: String
-        switch menuStyle {
-        case .power: text = r.external ? "\(Int(r.wall.rounded())) W" : "\(r.percent)%"
-        case .mac: text = "\(Int(r.mac.rounded())) W"
-        case .percent: text = "\(r.percent)%"
-        case .both: text = "\(Int(power.rounded())) W · \(r.percent)%"
-        case .icon: text = ""
-        }
+        let text = menuStyle.label(for: r)
         let symbol: String
         if weakCharger {
             symbol = "bolt.trianglebadge.exclamationmark.fill"

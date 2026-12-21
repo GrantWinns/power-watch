@@ -7,14 +7,9 @@ import Observation
 // MARK: - Keep awake
 //
 // Lid open: an IOKit power assertion stops idle sleep (on charger and on battery).
-// Lid closed ("Backpack mode"): macOS always sleeps when the lid closes, unless
-// `pmset disablesleep 1` is set. That needs an administrator password. Power Watch starts
-// a small root watchdog that turns sleep back on when:
-//   - Power Watch asks (stop file), quits or crashes
-//   - the battery charge falls to the minimum on battery power
-//   - the time limit ends
-// If the lid is closed at that moment, the watchdog puts the Mac to sleep at once.
-// So sleep never stays off by accident.
+// Lid closed: once the user approves a narrowly scoped helper, its signed
+// XPC session holds a short, renewable lease. The helper restores sleep on
+// disconnect, a missed heartbeat, battery or heat limits, or the deadline.
 
 enum AwakeMode: String, CaseIterable, Identifiable {
     case off, agents, h1, h3, h8, always
@@ -29,6 +24,13 @@ enum AwakeMode: String, CaseIterable, Identifiable {
         case .always: "Until I turn it off"
         }
     }
+    /// The separate Off button ends both modes. Tapping Persistent again
+    /// should leave an armed Backpack session running under its default rule.
+    func togglingPersistent(backpack: Bool) -> AwakeMode {
+        if self != .always { return .always }
+        return backpack ? .agents : .off
+    }
+
     var duration: TimeInterval? {
         switch self {
         case .h1: 3600
@@ -75,7 +77,10 @@ final class AwakeController {
         didSet { Prefs.set(keepDisplayOn, Prefs.keepDisplay); refreshAssertion(force: true) }
     }
     var minBattery: Int {
-        didSet { Prefs.set(minBattery, Prefs.minBattery) }
+        didSet {
+            Prefs.set(minBattery, Prefs.minBattery)
+            if lidArmed, let connection { requestLease(on: connection, initial: false) }
+        }
     }
 
     @ObservationIgnored private var assertion: IOPMAssertionID = 0
@@ -84,7 +89,12 @@ final class AwakeController {
     @ObservationIgnored private var root: io_service_t = 0
     @ObservationIgnored private var agentsLastActive: Date?
 
-    static var stopFile: URL { History.url.deletingLastPathComponent().appendingPathComponent("backpack.stop") }
+    private(set) var helperPresent = BackpackInstaller.present
+    private(set) var helperInstalled = BackpackInstaller.installed
+    private(set) var lidBusy = false
+    @ObservationIgnored private var connection: NSXPCConnection?
+    @ObservationIgnored private var nextRenewal: TimeInterval = 0
+    @ObservationIgnored private var pendingStart = false
 
     init() {
         let d = UserDefaults.standard
@@ -114,20 +124,65 @@ final class AwakeController {
         until = m.duration.map { Date.now.addingTimeInterval($0) }
         stopReason = nil
         if m == .agents { agentsLastActive = .now }
-        if m == .off, lidArmed { disarmLid(reason: nil) }
+        if m == .off, lidArmed || pendingStart { disarmLid(reason: nil) }
+        if lidArmed, let connection { requestLease(on: connection, initial: false) }
         refreshAssertion()
     }
 
-    /// Turns Backpack mode on or off. Turning it on asks for the administrator password.
-    func setLidMode(_ on: Bool) {
+    func setupHelper() {
+        guard !lidBusy, !lidArmed else { return }
+        lidBusy = true
+        defer {
+            helperPresent = BackpackInstaller.present
+            helperInstalled = BackpackInstaller.installed
+            lidBusy = false
+        }
+        guard let script = BackpackInstaller.installScript else {
+            stopReason = "Backpack helper unavailable. Reinstall Power Watch."
+            return
+        }
+        let ok = BackpackInstaller.authorize(script, prompt:
+            "Allow Power Watch to install its Backpack helper for this account. It manages lid sleep until removed in Settings.")
+        stopReason = ok ? nil : "Backpack setup was canceled or could not finish."
+    }
+
+    func removeHelper() {
+        guard !lidBusy, !lidArmed else { return }
+        lidBusy = true
+        let ok = BackpackInstaller.authorize(BackpackInstaller.removeScript, prompt:
+            "Remove the Power Watch Backpack helper from this Mac.")
+        helperPresent = BackpackInstaller.present
+        helperInstalled = BackpackInstaller.installed
+        stopReason = ok ? nil : "Could not remove the Backpack helper."
+        lidBusy = false
+    }
+
+    func setLidMode(_ on: Bool, allowSetup: Bool = true) {
         if !on { disarmLid(reason: nil); return }
-        if mode == .off { setMode(.agents) }
+        guard !lidArmed, !lidBusy else { return }
+        readSystem()
+        guard !sleepDisabled else {
+            stopReason = "Another tool has disabled lid sleep."
+            return
+        }
+        helperPresent = BackpackInstaller.present
+        helperInstalled = BackpackInstaller.installed
+        if !helperInstalled {
+            guard allowSetup else { return }
+            setupHelper()
+        }
+        guard helperInstalled else { return }
         armLid()
     }
 
-    /// For a Mac that still has lid-close sleep off from an earlier run or another tool.
+    /// Explicit manual recovery only, e.g. from older Power Watch versions.
+    /// Normal sessions and their cleanup never invoke an admin dialog here.
     func restoreSleep() {
-        _ = runAsAdmin("/usr/bin/pmset -a disablesleep 0")
+        guard !lidArmed, !lidBusy, sleepDisabled else { return }
+        if !BackpackInstaller.authorize("/usr/bin/pmset -a disablesleep 0",
+            prompt: "Restore normal sleep when the lid closes.") {
+            stopReason = "Could not restore sleep."
+        }
         readSystem()
     }
 
@@ -151,8 +206,10 @@ final class AwakeController {
         }
         // The watchdog stopped by itself (battery, time) or was killed.
         if lidArmed, !sleepDisabled {
-            lidArmed = false
-            if stopReason == nil { stopReason = "Lid-closed mode stopped" }
+            disarmLid(reason: "Lid-closed mode stopped")
+        }
+        if lidArmed, let connection, ProcessInfo.processInfo.systemUptime >= nextRenewal {
+            requestLease(on: connection, initial: false)
         }
         // One notification each time Backpack mode is on without a hotspot. The banner and the
         // menu bar badge stay until this is corrected.
@@ -177,10 +234,14 @@ final class AwakeController {
     var isAwake: Bool { holding || lidArmed }
 
     var statusText: String {
-        if lidArmed { return lidClosed ? "Running with the lid closed" : "Ready for the lid to close" }
+        if lidBusy { return "Updating Backpack mode…" }
+        if lidArmed {
+            if lidClosed { return "Awake with lid closed" }
+            return hotspotWarning ? "Lid sleep paused" : "Ready for the lid to close"
+        }
         switch mode {
         case .off: return sleepDisabled ? "Lid-close sleep is off" : "Normal sleep"
-        case .agents: return holding ? "Awake while AI agents work" : "Waiting for AI agents"
+        case .agents: return holding ? "Awake" : "Waiting for agents"
         case .always: return "Awake until you turn it off"
         default:
             if let until { return "Awake until \(until.formatted(date: .omitted, time: .shortened))" }
@@ -194,7 +255,7 @@ final class AwakeController {
         stopReason = reason
         mode = .off
         until = nil
-        if lidArmed { disarmLid(reason: reason) }
+        if lidArmed || pendingStart { disarmLid(reason: reason) }
         refreshAssertion()
         Notifier.post(id: "awake", title: "Keep awake stopped", body: "\(reason). The Mac can sleep again.")
     }
@@ -224,69 +285,88 @@ final class AwakeController {
     }
 
     private func armLid() {
-        let dir = Self.stopFile.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(at: Self.stopFile)
-
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let deadline = Int((until ?? .distantFuture).timeIntervalSince1970.clamped(to: 0...4_000_000_000))
-        let stop = Self.stopFile.path.replacingOccurrences(of: "'", with: "")
-        // Root watchdog. It is passed inline (no script file on disk that someone could change).
-        let script = """
-        /usr/bin/pmset -a disablesleep 1
-        (
-          while /bin/kill -0 \(pid) 2>/dev/null && [ ! -e '\(stop)' ] && [ $(/bin/date +%s) -lt \(deadline) ]; do
-            b=$(/usr/bin/pmset -g batt)
-            p=$(echo "$b" | /usr/bin/grep -Eo '[0-9]+%' | /usr/bin/head -1 | /usr/bin/tr -d '%')
-            if echo "$b" | /usr/bin/grep -q 'Battery Power' && [ -n "$p" ] && [ "$p" -le \(minBattery) ]; then break; fi
-            /bin/sleep 5
-          done
-          /usr/bin/pmset -a disablesleep 0
-          # macOS sleeps only when the lid closes. If it is already closed, sleep now,
-          # so the Mac does not stay awake in a bag.
-          if /usr/sbin/ioreg -r -k AppleClamshellState -d 1 | /usr/bin/grep -q 'AppleClamshellState. = Yes'; then
-            /bin/sleep 2
-            /usr/bin/pmset sleepnow
-          fi
-        ) >/dev/null 2>&1 &
-        """
-        if runAsAdmin(script) {
-            lidArmed = true
-            stopReason = nil
+        lidBusy = true
+        pendingStart = true
+        stopReason = nil
+        let session = NSXPCConnection(machServiceName: Backpack.service, options: .privileged)
+        session.setCodeSigningRequirement(BackpackInstaller.daemonRequirement)
+        session.remoteObjectInterface = NSXPCInterface(with: BackpackProtocol.self)
+        session.invalidationHandler = { [weak self, weak session] in
+            DispatchQueue.main.async {
+                guard let self, let session, self.connection === session else { return }
+                self.disarmLid(reason: "Backpack helper disconnected. Check Settings.")
+            }
         }
-        readSystem()
-        refreshAssertion()
+        session.interruptionHandler = session.invalidationHandler
+        connection = session
+        session.resume()
+        requestLease(on: session, initial: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self, weak session] in
+            guard let self, let session, self.connection === session, self.pendingStart else { return }
+            self.disarmLid(reason: "Backpack helper did not respond. Check Settings.")
+        }
+    }
+
+    private func requestLease(on session: NSXPCConnection, initial: Bool) {
+        nextRenewal = ProcessInfo.processInfo.systemUptime + 10
+        let reply: (String?) -> Void = { [weak self, weak session] error in
+            DispatchQueue.main.async {
+                guard let self, let session, self.connection === session else { return }
+                if let error {
+                    self.disarmLid(reason: error)
+                } else if initial {
+                    if self.mode == .off { self.setMode(.agents) }
+                    if self.mode == .agents { self.agentsLastActive = .now }
+                    self.pendingStart = false
+                    self.lidBusy = false
+                    self.lidArmed = true
+                    self.readSystem()
+                    self.refreshAssertion()
+                }
+                Remote.writeStatus()
+            }
+        }
+        let unavailable = "Backpack helper unavailable. Check Login Items or reinstall the helper in Settings."
+        guard let proxy = session.remoteObjectProxyWithErrorHandler({ _ in reply(unavailable) }) as? BackpackProtocol
+        else { reply(unavailable); return }
+        let deadline = (until ?? .distantFuture).timeIntervalSince1970
+        if initial { proxy.start(minimum: minBattery, deadline: deadline, reply: reply) }
+        else { proxy.renew(minimum: minBattery, deadline: deadline, reply: reply) }
     }
 
     private func disarmLid(reason: String?) {
-        guard lidArmed || sleepDisabled else { return }
-        FileManager.default.createFile(atPath: Self.stopFile.path, contents: Data())
+        guard lidArmed || pendingStart else { return }
+        let session = connection
+        connection = nil
+        session?.invalidate()
         lidArmed = false
-        if let reason { stopReason = reason }
+        pendingStart = false
+        lidBusy = true
+        stopReason = reason
         refreshAssertion()
+        Remote.writeStatus()
+        // Invalidating the XPC channel wakes the watchdog asynchronously.
+        // Keep the switch and manual recovery inactive until it has restored sleep.
+        waitForRestore(remaining: 50)
+    }
+
+    private func waitForRestore(remaining: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            self.readSystem()
+            if remaining > 0 && (self.sleepDisabled || FileManager.default.fileExists(atPath: Backpack.marker)) {
+                self.waitForRestore(remaining: remaining - 1)
+                return
+            }
+            self.lidBusy = false
+            Remote.writeStatus()
+        }
     }
 
     private func releaseAll() {
-        if lidArmed { FileManager.default.createFile(atPath: Self.stopFile.path, contents: Data()) }
+        connection?.invalidate()
+        connection = nil
         if assertion != 0 { IOPMAssertionRelease(assertion); assertion = 0 }
-    }
-
-    /// Runs a shell script as root. macOS shows its own password (or Touch ID) dialog.
-    private func runAsAdmin(_ script: String) -> Bool {
-        let escaped = script.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        let source = "do shell script \"/bin/bash -c \" & quoted form of \"\(escaped)\" with prompt \"Power Watch needs your password to keep the Mac awake with the lid closed.\" with administrator privileges"
-        NSApp.activate(ignoringOtherApps: true)
-        var error: NSDictionary?
-        NSAppleScript(source: source)?.executeAndReturnError(&error)
-        if let error {
-            // -128 = the user clicked Cancel.
-            if (error[NSAppleScript.errorNumber] as? Int) != -128 {
-                stopReason = "Could not change the sleep setting"
-                NSLog("Power Watch: admin script failed: \(error)")
-            }
-            return false
-        }
-        return true
     }
 }
 
@@ -325,8 +405,4 @@ func isIPhoneHotspotAddress(_ interface: String) -> Bool {
         if ip & 0xFFFF_FFF0 == 0xAC14_0A00 { return true }   // 172.20.10.0/28
     }
     return false
-}
-
-private extension Double {
-    func clamped(to r: ClosedRange<Double>) -> Double { Swift.min(Swift.max(self, r.lowerBound), r.upperBound) }
 }

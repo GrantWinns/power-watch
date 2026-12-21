@@ -4,17 +4,21 @@ import Charts
 // MARK: - Shared formatting
 
 extension PowerReading {
-    var statusText: String {
-        if !external {
-            if let m = minutesToEmpty { return "On battery · \(Self.duration(m)) left" }
-            return "On battery"
-        }
-        if charging {
-            if let m = minutesToFull { return "Charging · full in \(Self.duration(m))" }
-            return "Charging"
-        }
+    var statusHeading: String {
+        if !external { return "On battery" }
+        if charging { return "Charging" }
         if fullyCharged || percent >= 99 { return "Fully charged" }
-        return "Plugged in · not charging"
+        return "Plugged in"
+    }
+
+    var statusDetail: String? {
+        if !external { return minutesToEmpty.map { "\(Self.duration($0)) left" } }
+        if charging { return minutesToFull.map { "Full in \(Self.duration($0))" } }
+        return fullyCharged || percent >= 99 ? nil : "Not charging"
+    }
+
+    var statusText: String {
+        [statusHeading, statusDetail].compactMap { $0 }.joined(separator: " · ")
     }
 
     var statusSymbol: String {
@@ -26,7 +30,9 @@ extension PowerReading {
     }
 
     static func duration(_ minutes: Int) -> String {
-        minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h \(minutes % 60) min"
+        if minutes < 60 { return "\(minutes) min" }
+        if minutes % 60 == 0 { return "\(minutes / 60) h" }
+        return "\(minutes / 60) h \(minutes % 60) min"
     }
 }
 
@@ -50,9 +56,42 @@ let batteryColor = Color.green
 let macColor = Color.orange
 let warningColor = Color.red
 
-extension Notification.Name {
-    static let openMainWindow = Notification.Name("PowerWatch.openMainWindow")
-    static let openSettings = Notification.Name("PowerWatch.openSettings")
+extension View {
+    func powerPanel(_ padding: CGFloat = 14) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return self
+            .padding(padding)
+            .background(.background.secondary, in: shape)
+            .overlay { shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.75) }
+    }
+}
+
+struct ChargeGauge: View {
+    let percent: Int
+    let color: Color
+    var size: CGFloat = 64
+
+    var body: some View {
+        let stroke = StrokeStyle(lineWidth: size * 0.083, lineCap: .round)
+        ZStack {
+            Circle().stroke(.primary.opacity(0.09), style: stroke)
+            Circle()
+                .trim(from: 0, to: CGFloat(min(max(percent, 0), 100)) / 100)
+                .stroke(color.gradient, style: stroke)
+                .rotationEffect(.degrees(-90))
+            Text("\(percent)%")
+                .font(.system(size: size * 0.25, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+                .frame(width: size * 0.75)
+        }
+        .padding(stroke.lineWidth / 2)
+        .frame(width: size, height: size)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Battery charge")
+        .accessibilityValue("\(percent)%")
+    }
 }
 
 // MARK: - Chart
@@ -63,83 +102,130 @@ struct PowerChart: View {
     @State private var hoverDate: Date?
 
     private var hovered: PowerSample? {
-        guard let hoverDate else { return nil }
+        guard !compact, let hoverDate, (data.start...data.end).contains(hoverDate) else { return nil }
         let nearest = data.points.min { abs($0.date.timeIntervalSince(hoverDate)) < abs($1.date.timeIntervalSince(hoverDate)) }
         guard let nearest, !nearest.gap else { return nil }
         return nearest
     }
 
-    private var hasAI: Bool { data.points.contains { $0.ai > 0.05 } }
-
     private var yMax: Double {
-        let top = data.points.map { max($0.battery, 0) + $0.mac }.max() ?? 0
-        return max(10, (top * 1.15 / 10).rounded(.up) * 10)
+        let top = data.points.map { max($0.mac + max($0.battery, 0), $0.ai) }.max() ?? 0
+        return max(10, (max(top, data.averageIn ?? 0) * 1.08 / 10).rounded(.up) * 10)
     }
 
     var body: some View {
-        Chart {
-            ForEach(data.points) { p in
-                AreaMark(x: .value("Time", p.date), y: .value("Watts", max(p.battery, 0)))
-                    .foregroundStyle(by: .value("Use", "Into battery"))
-                AreaMark(x: .value("Time", p.date), y: .value("Watts", p.mac))
-                    .foregroundStyle(by: .value("Use", "Running the Mac"))
-                if hasAI {
-                    LineMark(x: .value("Time", p.date), y: .value("Watts", p.ai), series: .value("Series", "AI"))
-                        .foregroundStyle(by: .value("Use", "AI agents"))
-                        .lineStyle(StrokeStyle(lineWidth: 1.5))
+        let hasAI = data.points.contains { $0.ai > 0.05 }
+        let charging = data.points.contains { $0.battery > 0 }
+        let selected = hovered
+        VStack(alignment: .leading, spacing: 8) {
+            let plot = Chart {
+                ForEach(data.points) { point in
+                    marks(point, charging: charging, hasAI: hasAI)
+                }
+                if let avg = data.averageIn, avg > 0, !compact {
+                    RuleMark(y: .value("Average input", avg))
+                        .foregroundStyle(Color.secondary.opacity(0.8))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                }
+                if let selected {
+                    RuleMark(x: .value("Time", selected.date))
+                        .foregroundStyle(.secondary)
+                        .lineStyle(StrokeStyle(lineWidth: 1))
+                    PointMark(x: .value("Time", selected.date), y: .value("Mac", selected.mac))
+                        .foregroundStyle(macColor)
+                        .symbolSize(35)
                 }
             }
-            if let avg = data.averageIn, avg > 0, !compact {
-                RuleMark(y: .value("Average", avg))
-                    .foregroundStyle(.secondary.opacity(0.7))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                    .annotation(position: .top, alignment: .trailing, spacing: 2) {
-                        Text("avg \(watts(avg)) W").font(.caption2).foregroundStyle(.secondary)
-                    }
+            .chartXScale(domain: data.start...data.end)
+            .chartYScale(domain: 0...yMax)
+            .chartLegend(.hidden)
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { v in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6))
+                    AxisValueLabel { if let w = v.as(Double.self) { Text("\(Int(w)) W") } }
+                }
             }
-            if let h = hovered, !compact {
-                RuleMark(x: .value("Time", h.date))
-                    .foregroundStyle(.secondary.opacity(0.6))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    .annotation(position: .top, overflowResolution: .init(x: .fit, y: .disabled)) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(h.date, format: .dateTime.hour().minute().second())
-                                .font(.caption2).foregroundStyle(.secondary)
-                            Text("\(watts(h.wall)) W in").font(.caption.bold())
-                            Text("\(watts(max(h.battery, 0))) W battery").font(.caption2).foregroundStyle(batteryColor)
-                            Text("\(watts(h.mac)) W Mac").font(.caption2).foregroundStyle(macColor)
-                            if h.ai > 0.05 {
-                                Text("\(watts(h.ai)) W AI agents").font(.caption2).foregroundStyle(aiColor)
-                            }
-                        }
-                        .monospacedDigit()
-                        .padding(6)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
-                    }
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 5)) { _ in
+                    AxisValueLabel()
+                }
+            }
+            .overlay {
+                if data.points.isEmpty {
+                    Text("No data for this period yet")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            if compact {
+                plot.chartXAxis(.hidden).chartYAxis(.hidden)
+            } else {
+                plot.chartXSelection(value: $hoverDate)
+                legend(selected, charging: charging, hasAI: hasAI)
             }
         }
-        .chartForegroundStyleScale(domain: hasAI ? ["Into battery", "Running the Mac", "AI agents"] : ["Into battery", "Running the Mac"],
-                                   range: hasAI ? [AnyShapeStyle(batteryColor.gradient), AnyShapeStyle(macColor.gradient), AnyShapeStyle(aiColor)]
-                                                : [AnyShapeStyle(batteryColor.gradient), AnyShapeStyle(macColor.gradient)])
-        .chartXScale(domain: data.start...data.end)
-        .chartYScale(domain: 0...yMax)
-        .chartLegend(compact ? .hidden : .visible)
-        .chartLegend(position: .bottom, alignment: .leading)
-        .chartYAxis {
-            AxisMarks(position: .leading) { v in
-                AxisGridLine()
-                AxisValueLabel { if let w = v.as(Double.self) { Text("\(Int(w)) W") } }
-            }
-        }
-        .chartXAxis(compact ? .hidden : .automatic)
-        .chartYAxis(compact ? .hidden : .automatic)
-        .chartXSelection(value: $hoverDate)
         .transaction { $0.animation = nil }
-        .overlay {
-            if data.points.isEmpty {
-                Text("No data for this period yet")
-                    .font(.callout).foregroundStyle(.secondary)
+    }
+
+    /// The green band adds charging power above the Mac's load. Agent use is already
+    /// part of the Mac total, so the purple trace starts at zero and is never stacked.
+    @ChartContentBuilder
+    private func marks(_ point: PowerSample, charging: Bool, hasAI: Bool) -> some ChartContent {
+        let x = PlottableValue.value("Time", point.date)
+        let mac = PlottableValue.value("Mac usage", point.mac)
+        let series = PlottableValue.value("Use", "Mac")
+        AreaMark(x: x, y: mac, series: series, stacking: .unstacked)
+            .foregroundStyle(LinearGradient(colors: [macColor.opacity(0.38), macColor.opacity(0.08)],
+                                            startPoint: .top, endPoint: .bottom))
+            .accessibilityHidden(true)
+        if charging {
+            AreaMark(x: x, yStart: mac, yEnd: .value("Total", point.mac + max(0, point.battery)),
+                     series: .value("Use", "Charging"))
+                .foregroundStyle(batteryColor.opacity(0.45))
+                .accessibilityLabel("To battery")
+                .accessibilityValue("\(watts(max(0, point.battery))) W")
+        }
+        LineMark(x: x, y: mac, series: series)
+            .foregroundStyle(macColor)
+            .lineStyle(StrokeStyle(lineWidth: compact ? 1.4 : 1.8, lineJoin: .round))
+        if hasAI {
+            LineMark(x: x, y: .value("AI agents", point.ai), series: .value("Use", "AI agents"))
+                .foregroundStyle(aiColor)
+                .lineStyle(StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+        }
+    }
+
+    /// Keep the readout outside the plot so it never covers the selected point.
+    private func legend(_ sample: PowerSample?, charging: Bool, hasAI: Bool) -> some View {
+        HStack(spacing: 12) {
+            if let sample {
+                Text(sample.date, format: .dateTime.hour().minute().second())
+                    .foregroundStyle(.secondary)
+                if sample.wall > 0 { Text("\(watts(sample.wall)) W in") }
+                key("Mac \(watts(sample.mac)) W", macColor)
+                if sample.battery != 0 {
+                    key("\(sample.battery > 0 ? "To" : "From") battery \(watts(abs(sample.battery))) W", batteryColor)
+                }
+                if hasAI { key("AI \(agentWatts(sample.ai)) W", aiColor) }
+            } else {
+                key("Mac", macColor)
+                if charging { key("To battery", batteryColor) }
+                if hasAI { key("AI agents", aiColor) }
+                if let avg = data.averageIn, avg > 0 {
+                    Text("– –  Avg. input \(watts(avg)) W").foregroundStyle(.secondary)
+                }
             }
+        }
+        .font(.caption)
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.82)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func key(_ name: String, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(name)
         }
     }
 }
@@ -173,54 +259,7 @@ struct FlowBar: View {
     }
 }
 
-// MARK: - Cards and small views
-
-struct StatCard: View {
-    let title: String
-    let value: String
-    let unit: String
-    let color: Color
-    let symbol: String
-    var footnote: String? = nil
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(title, systemImage: symbol)
-                .font(.subheadline)
-                .foregroundStyle(color)
-                .lineLimit(1)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value).font(.system(size: 26, weight: .semibold, design: .rounded))
-                    .contentTransition(.numericText())
-                Text(unit).font(.callout).foregroundStyle(.secondary)
-            }
-            .monospacedDigit()
-            if let footnote {
-                Text(footnote).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
-    }
-}
-
-struct BatteryBar: View {
-    let percent: Int
-    let color: Color
-    var body: some View {
-        HStack(spacing: 10) {
-            ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary)
-                Capsule().fill(color.gradient)
-                    .frame(width: 160 * CGFloat(min(max(percent, 0), 100)) / 100)
-            }
-            .frame(width: 160, height: 10)
-            Text("\(percent)%").font(.callout.weight(.semibold)).monospacedDigit()
-                .fixedSize()
-        }
-    }
-}
+// MARK: - Battery details
 
 struct Meta: View {
     let label: String
@@ -231,16 +270,8 @@ struct Meta: View {
             Text(label).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.callout.weight(.medium)).monospacedDigit()
         }
+        .accessibilityElement(children: .combine)
         .help(help ?? "")
-    }
-}
-
-struct DotLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) {
-            configuration.icon.font(.system(size: 7))
-            configuration.title.foregroundStyle(.primary)
-        }
     }
 }
 
@@ -250,9 +281,9 @@ struct WeakChargerBanner: View {
 
     private var detail: String {
         if let c = reading.charger, c.watts > 0, c.watts < 15 {
-            return "The Mac gets only \(c.watts) W from this connection\(c.volts.map { " (\(watts($0, digits: 0)) V)" } ?? ""). The battery charge decreases. Connect a USB-C power adapter directly to the Mac, not through a hub, monitor or USB-A port."
+            return "This connection supplies only \(c.watts) W\(c.volts.map { " (\(watts($0, digits: 0)) V)" } ?? ""). Plug a USB-C power adapter directly into your Mac."
         }
-        return "The Mac uses more power than the charger supplies. The battery charge decreases. Use a charger with more watts, or close apps that use much power."
+        return "Your Mac is drawing from the battery while plugged in. Connect a higher-wattage charger or quit power-intensive apps."
     }
 
     var body: some View {

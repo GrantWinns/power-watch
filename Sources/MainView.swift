@@ -3,25 +3,39 @@ import UniformTypeIdentifiers
 
 struct MainView: View {
     @Environment(PowerMonitor.self) private var monitor
+    @Environment(\.openWindow) private var openWindow
     @AppStorage(Prefs.range) private var range: TimeRange = .m15
 
     var body: some View {
-        Group {
-            if monitor.hasBattery {
-                ScrollView { dashboard }
-            } else {
-                ContentUnavailableView(
-                    "No battery found",
-                    systemImage: "battery.0percent",
-                    description: Text("Power Watch reads the battery and charger of a MacBook. This Mac does not have a battery.")
-                )
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    UpdateBanner()
+                    if monitor.hasBattery {
+                        dashboard(size: geometry.size)
+                    } else {
+                        ContentUnavailableView(
+                            "No battery found",
+                            systemImage: "battery.0percent",
+                            description: Text("Power Watch needs a MacBook to read battery and charger data.")
+                        )
+                        .frame(minHeight: 320)
+                    }
+                }
+                .padding(16)
             }
         }
-        .frame(minWidth: 720, minHeight: 640)
+        .frame(minWidth: 420, minHeight: 480)
         .toolbar {
-            ToolbarItem {
+            ToolbarItemGroup {
+                Button { QuickPanelController.shared.toggle() } label: {
+                    Label("Quick Controls", systemImage: "menubar.rectangle")
+                }
+                .help("Quick Controls (⇧⌘P)")
                 Button { exportCSV(monitor) } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }
-                    .help("Export the history as a CSV file")
+                    .help("Export the last 24 hours as a CSV file")
+                Button { open(openWindow, id: "settings") } label: { Label("Settings", systemImage: "gearshape") }
+                    .help("Power Watch settings")
             }
         }
         .background { rangeShortcuts }
@@ -44,166 +58,230 @@ struct MainView: View {
         }
     }
 
-    private var dashboard: some View {
-        let r = monitor.current
-        let onBattery = r?.external == false
-        return VStack(alignment: .leading, spacing: 16) {
-            header(r)
-
-            if let r, r.external, let c = r.charger, c.watts > 0, r.telemetry {
-                flow(r, charger: c)
-            }
-
-            if let r, monitor.weakCharger {
-                WeakChargerBanner(reading: r)
-            }
-
-            cards(r, onBattery: onBattery)
-
-            HStack(alignment: .top, spacing: 12) {
-                KeepAwakeSection()
-                    .padding(14)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
-                AgentsSection()
-                    .padding(14)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
-            }
-            .fixedSize(horizontal: false, vertical: true)
-
-            chart
-
-            if let r { battery(r) }
+    @ViewBuilder
+    private func dashboard(size: CGSize) -> some View {
+        let narrow = size.width < 720
+        if let reading = monitor.current {
+            PowerSummary(reading: reading, session: monitor.session, narrow: narrow)
+            if monitor.weakCharger { WeakChargerBanner(reading: reading) }
+        } else {
+            ProgressView("Reading power…").frame(maxWidth: .infinity, minHeight: 100)
         }
-        .padding(22)
-    }
 
-    // MARK: Sections
-
-    private func header(_ r: PowerReading?) -> some View {
-        let onBattery = r?.external == false
-        let value = onBattery ? abs(min(r?.battery ?? 0, 0)) : (r?.wall ?? 0)
-        return HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(onBattery ? "Power from the battery" : "Power coming in")
-                    .font(.headline).foregroundStyle(.secondary)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(watts(value))
-                        .font(.system(size: 56, weight: .bold, design: .rounded))
-                        .contentTransition(.numericText(value: value))
-                        .animation(.snappy, value: value)
-                    Text("W").font(.title).foregroundStyle(.secondary)
-                }
-                .monospacedDigit()
-            }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 6) {
-                if let r {
-                    Label(r.statusText, systemImage: r.statusSymbol)
-                        .font(.callout.weight(.medium))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(r.statusColor.opacity(0.15), in: Capsule())
-                        .foregroundStyle(r.statusColor)
-                    if let c = r.charger, c.watts > 0 {
-                        Text(c.name ?? "\(c.watts) W charger")
-                            .font(.callout).foregroundStyle(.secondary)
-                        if let contract = c.contract {
-                            Text(contract)
-                                .font(.caption).foregroundStyle(.tertiary).monospacedDigit()
-                                .help("The voltage and current that the Mac and the charger agreed on")
-                        }
-                    }
-                }
-            }
+        let layout = narrow
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        layout {
+            KeepAwakeSection()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .powerPanel()
+            AgentsSection()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .powerPanel()
         }
+        .fixedSize(horizontal: false, vertical: true)
+
+        history(height: min(narrow ? 220 : 360, max(160, size.height * 0.29)), narrow: narrow)
+        batteryDetails(monitor.info, compact: size.width < 500)
     }
 
-    private func flow(_ r: PowerReading, charger c: ChargerInfo) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            FlowBar(mac: r.mac, battery: r.battery, capacity: Double(c.watts))
-            HStack {
-                Text("\(watts(r.wall, digits: 0)) W of \(c.watts) W")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                let pct = Int((r.wall / Double(c.watts) * 100).rounded())
-                Text("Charger load \(pct)%")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .monospacedDigit()
-        }
-        .help("Orange: power that the Mac uses. Green: power that goes into the battery. Gray: unused charger power.")
-    }
-
-    private func cards(_ r: PowerReading?, onBattery: Bool) -> some View {
-        let s = monitor.session
-        let since = s.map { "Since \($0.start.formatted(date: .omitted, time: .shortened))" }
-        return HStack(spacing: 12) {
-            StatCard(title: (r?.battery ?? 0) >= 0 ? "Into battery" : "From battery",
-                     value: watts(abs(r?.battery ?? 0)), unit: "W", color: batteryColor, symbol: "battery.100percent.bolt",
-                     footnote: percentChange(r, s))
-            StatCard(title: "Running the Mac", value: watts(r?.mac ?? 0), unit: "W", color: macColor, symbol: "laptopcomputer",
-                     footnote: s.map { "Average \(watts($0.macAverage)) W" })
-            if onBattery {
-                StatCard(title: "Energy used", value: wattHours(s?.energyBattery ?? 0), unit: "Wh", color: .teal,
-                         symbol: "clock.arrow.circlepath", footnote: since)
-            } else {
-                StatCard(title: "Energy in", value: wattHours(s?.energyIn ?? 0), unit: "Wh", color: .teal,
-                         symbol: "clock.arrow.circlepath", footnote: since)
-            }
-            StatCard(title: onBattery ? "Peak out" : "Peak in", value: watts(s?.peak ?? 0), unit: "W", color: .pink,
-                     symbol: "arrow.up.to.line", footnote: since)
-        }
-    }
-
-    private func percentChange(_ r: PowerReading?, _ s: Session?) -> String? {
-        guard let r, let s else { return nil }
-        let d = r.percent - s.startPercent
-        return d == 0 ? "Charge \(r.percent)%" : "Charge \(d > 0 ? "+" : "")\(d)% (now \(r.percent)%)"
-    }
-
-    private var chart: some View {
+    private func history(height: CGFloat, narrow: Bool) -> some View {
         let data = monitor.chartData(range)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Over time").font(.headline)
-                if let peak = data.maxIn, peak > 0 {
-                    Text("max \(watts(peak)) W · \(wattHours(data.energyIn)) Wh in")
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        let layout = narrow
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return VStack(alignment: .leading, spacing: 12) {
+            layout {
+                HStack(spacing: 10) {
+                    Text("Power history").font(.headline)
+                    if let peak = data.maxIn, peak > 0 {
+                        Text("\(wattHours(data.energyIn)) Wh in · \(watts(peak)) W peak")
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer()
-                Picker("Range", selection: $range) {
+                Picker("Time range", selection: $range) {
                     ForEach(TimeRange.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 280)
+                .frame(width: narrow ? nil : 280)
+                .help("Select the time range with ⌘1 through ⌘6")
             }
             PowerChart(data: data)
-                .frame(minHeight: 220)
+                .frame(height: height)
         }
-        .padding(14)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+        .powerPanel()
     }
 
-    private func battery(_ r: PowerReading) -> some View {
-        let info = monitor.info
-        return HStack(spacing: 18) {
-            BatteryBar(percent: r.percent, color: r.statusColor)
-            Spacer()
-            if let h = info.health {
-                Meta(label: "Health", value: "\(Int((h * 100).rounded()))%",
-                     help: "Maximum capacity now, as a percentage of the capacity when new")
+    @ViewBuilder
+    private func batteryDetails(_ info: BatteryInfo, compact: Bool) -> some View {
+        let hasCapacity = info.maxCapacity != nil && info.designCapacity != nil
+        if hasCapacity || info.health != nil || info.cycles != nil || info.temperatureC != nil {
+            HStack(spacing: compact ? 10 : 14) {
+                if compact {
+                    Image(systemName: "battery.100percent").accessibilityLabel("Battery")
+                } else {
+                    Label("Battery", systemImage: "battery.100percent").font(.headline)
+                }
+                Spacer(minLength: 0)
+                if let h = info.health {
+                    Meta(label: "Health", value: "\(Int((h * 100).rounded()))%",
+                         help: "Maximum capacity as a percentage of original capacity")
+                }
+                if let m = info.maxCapacity, let d = info.designCapacity {
+                    Meta(label: "Capacity", value: "\(m.formatted()) / \(d.formatted()) mAh")
+                }
+                if let c = info.cycles {
+                    Meta(label: "Cycles", value: info.designCycles.map { "\(c.formatted()) / \($0.formatted())" } ?? "\(c)",
+                         help: info.designCycles.map { "Rated for \($0.formatted()) charge cycles" })
+                }
+                if let t = info.temperatureC {
+                    Meta(label: "Temp", value: String(format: "%.0f °C", t))
+                }
             }
-            if let m = info.maxCapacity, let d = info.designCapacity {
-                Meta(label: "Capacity", value: "\(m.formatted()) / \(d.formatted()) mAh")
-            }
-            if let c = info.cycles {
-                Meta(label: "Cycles", value: info.designCycles.map { "\(c.formatted()) / \($0.formatted())" } ?? "\(c)",
-                     help: info.designCycles.map { "The battery is rated for \($0.formatted()) charge cycles" })
-            }
-            if let t = info.temperatureC { Meta(label: "Temp", value: String(format: "%.0f °C", t)) }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
         }
+    }
+}
+
+// MARK: - Live power and session totals
+
+private struct PowerSummary: View {
+    let reading: PowerReading
+    let session: Session?
+    let narrow: Bool
+    private var reportsPower: Bool { !reading.external || reading.telemetry }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                livePower
+                Spacer(minLength: 0)
+                if !narrow {
+                    breakdown.frame(maxWidth: 210)
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 12) {
+                    ChargeGauge(percent: reading.percent, color: reading.statusColor, size: narrow ? 52 : 64)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(reading.statusHeading).font(.headline)
+                        if let detail = reading.statusDetail {
+                            Text(detail).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if narrow { breakdown }
+            if let charger = reading.charger, charger.watts > 0 { adapter(charger) }
+            if let session {
+                Divider()
+                sessionStats(session)
+            }
+        }
+        .powerPanel(16)
+    }
+
+    private var livePower: some View {
+        let amount = reading.external ? reading.wall : max(-reading.battery, 0)
+        return VStack(alignment: .leading, spacing: 2) {
+            Label(reading.external ? "Charger input" : "Battery draw", systemImage: reading.statusSymbol)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(reportsPower ? watts(amount) : "—")
+                    .font(.system(size: narrow ? 36 : 42, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                Text("W").font(.title2.weight(.medium)).foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        }
+        .accessibilityElement(children: .combine)
+        .help(reportsPower ? "Current power in watts" : "This Mac doesn’t report charger input.")
+    }
+
+    private var breakdown: some View {
+        VStack(spacing: 8) {
+            if reportsPower { row("Mac usage", value: reading.mac, color: macColor) }
+            if reading.external {
+                row(reading.battery >= 0 ? "To battery" : "From battery", value: abs(reading.battery), color: batteryColor)
+            }
+            if reportsPower, let session, session.seconds > 0 {
+                row("Mac average", value: session.macAverage, color: nil)
+                    .foregroundStyle(.secondary)
+                    .help("Average Mac power since \(session.start.formatted(date: .omitted, time: .shortened))")
+            }
+        }
+    }
+
+    private func row(_ label: String, value: Double, color: Color?) -> some View {
+        HStack(spacing: 7) {
+            Circle().fill(color ?? .clear).frame(width: 7, height: 7).accessibilityHidden(true)
+            Text(label)
+            Spacer(minLength: 10)
+            Text("\(watts(value)) W").monospacedDigit().fontWeight(.medium)
+        }
+        .font(.callout)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func adapter(_ charger: ChargerInfo) -> some View {
+        let name = charger.name ?? "Power adapter"
+        let description = [name, charger.contract].compactMap { $0 }.joined(separator: " · ")
+        return VStack(spacing: 6) {
+            if reading.telemetry {
+                FlowBar(mac: reading.mac, battery: reading.battery, capacity: Double(charger.watts), height: 6)
+                    .help("Orange shows Mac usage, green shows battery charging and gray shows unused capacity.")
+            }
+            HStack {
+                Text(description).lineLimit(1).truncationMode(.middle).help(description)
+                Spacer(minLength: 4)
+                if reading.telemetry {
+                    let load = Int((reading.wall / Double(charger.watts) * 100).rounded())
+                    Text("\(load)% of \(charger.watts) W").fixedSize()
+                } else {
+                    Text("\(charger.watts) W").fixedSize()
+                }
+            }
+            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }
+    }
+
+    private func sessionStats(_ session: Session) -> some View {
+        let start = session.start.formatted(date: .omitted, time: .shortened)
+        let change = reading.percent - session.startPercent
+        let energy = session.external ? session.energyIn : session.energyBattery
+        let layout = narrow
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            Label("Since \(start)", systemImage: "clock")
+                .foregroundStyle(.secondary)
+                .help(session.start.formatted())
+            HStack {
+                if !narrow { Spacer() }
+                if reportsPower {
+                    stat(session.external ? "Energy in" : "Used", "\(wattHours(energy)) Wh")
+                    Spacer()
+                    stat("Peak", "\(watts(session.peak)) W")
+                    Spacer()
+                }
+                stat("Charge", "\(change > 0 ? "+" : "")\(change)%")
+                    .help("Battery charge went from \(session.startPercent)% to \(reading.percent)%")
+            }
+        }
+        .font(.callout)
+    }
+
+    private func stat(_ title: String, _ value: String) -> some View {
+        HStack(spacing: 5) {
+            Text(title).foregroundStyle(.secondary)
+            Text(value).fontWeight(.medium).monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

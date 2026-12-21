@@ -5,6 +5,7 @@ import UserNotifications
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     /// True when the app was started automatically at login (open quietly in the menu bar).
     private var launchedAtLogin = false
+    @MainActor static let monitor = PowerMonitor()
     private var sigterm: DispatchSourceSignal?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -32,9 +33,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         } else {
             // Opened by the user: always show the window.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                NotificationCenter.default.post(name: .openMainWindow, object: nil)
+                WindowRouter.shared.show("main")
             }
         }
+
+        QuickPanelController.shared.install(Self.monitor)
+        UpdateChecker.shared.start()
 
         // First run: turn on "Open at login" one time. Settings can turn it off.
         let key = "loginItemConfigured"
@@ -53,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // Opening the app again (Spotlight, Finder, Dock) brings the window back.
-        if !flag { NotificationCenter.default.post(name: .openMainWindow, object: nil) }
+        if !flag { WindowRouter.shared.show("main") }
         return true
     }
 
@@ -63,11 +67,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         completionHandler([.banner, .sound])
     }
 
-    // Clicking an alert opens the main window.
+    // Bring the release details forward without starting a download in the background.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        DispatchQueue.main.async { NotificationCenter.default.post(name: .openMainWindow, object: nil) }
-        completionHandler()
+        let id = response.notification.request.identifier
+        DispatchQueue.main.async {
+            if UpdateChecker.isUpdateNotification(id) {
+                SettingsNavigation.shared.tab = .updates
+                WindowRouter.shared.show("settings")
+            } else {
+                WindowRouter.shared.show("main")
+            }
+            completionHandler()
+        }
     }
 }
 
@@ -76,6 +88,17 @@ struct AppCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Quick Controls") { QuickPanelController.shared.toggle() }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+            Divider()
+            Button("Check for Updates…") {
+                SettingsNavigation.shared.tab = .updates
+                open(openWindow, id: "settings")
+                UpdateChecker.shared.checkNow()
+            }
+            .disabled(UpdateChecker.shared.isChecking)
+        }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { open(openWindow, id: "settings") }
                 .keyboardShortcut(",")
@@ -90,7 +113,8 @@ struct AppCommands: Commands {
 @main
 struct PowerWatchApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    @State private var monitor = PowerMonitor()
+    @Environment(\.openWindow) private var openWindow
+    private let monitor = AppDelegate.monitor
 
     var body: some Scene {
         Window("Power Watch", id: "main") {
@@ -100,18 +124,39 @@ struct PowerWatchApp: App {
         .handlesExternalEvents(matching: [])   // a powerwatch:// link must not open a window
         .defaultSize(width: 760, height: 720)
         .commands { AppCommands(monitor: monitor) }
+        .onChange(of: WindowRouter.shared.request, initial: true) { _, request in
+            guard let request else { return }
+            open(openWindow, id: request.id)
+        }
 
         Window("Power Watch Settings", id: "settings") {
             SettingsView().environment(monitor)
         }
         .windowResizability(.contentSize)
         .handlesExternalEvents(matching: [])
-
-        MenuBarExtra {
-            MenuBarPanel().environment(monitor)
-        } label: {
-            MenuBarLabel().environment(monitor)
-        }
-        .menuBarExtraStyle(.window)
     }
+}
+
+/// The app scene outlives its windows. The AppKit popover and notification
+/// callbacks can both request a window even when the dashboard is closed.
+@MainActor @Observable
+final class WindowRouter {
+    static let shared = WindowRouter()
+    struct Request: Equatable {
+        let id: String
+        let token = UUID()
+    }
+    private(set) var request: Request?
+
+    func show(_ id: String) {
+        QuickPanelController.shared.close()
+        request = Request(id: id)
+    }
+}
+
+@MainActor
+func open(_ openWindow: OpenWindowAction, id: String) {
+    NSApp.setActivationPolicy(.regular)
+    openWindow(id: id)
+    NSApp.activate(ignoringOtherApps: true)
 }

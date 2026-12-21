@@ -10,7 +10,8 @@ import AppKit
 // The app writes its state to status.json after each change, so a tool can read the result:
 //   ~/Library/Application Support/Power Watch/status.json
 //
-// Backpack mode still shows the macOS password dialog. A URL cannot skip it.
+// A URL can originate on a website. Never let it install the helper, silently
+// disable lid sleep, or extend an active closed-lid session.
 
 @MainActor
 enum Remote {
@@ -18,6 +19,7 @@ enum Remote {
     /// URLs that came before the controller was ready.
     private static var pending: [URL] = []
     private static var lastStatus = Data()
+    private static var showingConfirmation = false
 
     static var statusFile: URL { History.url.deletingLastPathComponent().appendingPathComponent("status.json") }
 
@@ -37,10 +39,23 @@ enum Remote {
         switch command {
         case "awake":
             guard let mode = mode(value) else { return reject(url) }
+            guard mode == .off || (!awake.lidBusy && !showingConfirmation) else { break }
+            if awake.lidArmed, mode != .off {
+                guard confirm("Change the Backpack session?", detail: "A link wants to change Keep awake to “\(mode.title)”.", action: "Change") else { break }
+            }
             awake.setMode(mode)
         case "backpack":
             switch value {
-            case "on", "1", "true": awake.setLidMode(true)
+            case "on", "1", "true":
+                guard !awake.lidArmed, !awake.lidBusy else { break }
+                guard awake.helperInstalled else {
+                    WindowRouter.shared.show("main")
+                    break
+                }
+                if confirm("Turn on Backpack mode?", detail: "A link wants to keep this Mac running with the lid closed. Keep it ventilated.", action: "Turn On"),
+                   awake.helperInstalled, !awake.lidBusy, !awake.lidArmed {
+                    awake.setLidMode(true, allowSetup: false)
+                }
             case "off", "0", "false": awake.setLidMode(false)
             default: return reject(url)
             }
@@ -52,6 +67,19 @@ enum Remote {
             return reject(url)
         }
         writeStatus(force: true)
+    }
+
+    private static func confirm(_ title: String, detail: String, action: String) -> Bool {
+        guard !showingConfirmation else { return false }
+        showingConfirmation = true
+        defer { showingConfirmation = false }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: action)
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     private static func mode(_ value: String) -> AwakeMode? {
@@ -75,8 +103,13 @@ enum Remote {
         guard let awake else { return }
         var s: [String: Any] = [
             "mode": awake.mode.rawValue,
+            "menuBarInstalled": QuickPanelController.shared.isInstalled,
+            "menuBarOnScreen": QuickPanelController.shared.hasVisibleAnchor,
+            "quickControlsOpen": QuickPanelController.shared.isShown,
             "awake": awake.isAwake,
             "backpack": awake.lidArmed,
+            "backpackSetup": awake.helperInstalled,
+            "backpackBusy": awake.lidBusy,
             "lidClosed": awake.lidClosed,
             "status": awake.statusText,
             "network": awake.network.kind,

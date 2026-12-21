@@ -2,108 +2,155 @@ import SwiftUI
 
 let aiColor = Color.purple
 
-/// Keep-awake controls: mode, lid-closed (Backpack) mode, network and status.
+/// Dashboard controls for idle sleep and Backpack mode.
 struct KeepAwakeSection: View {
     @Environment(PowerMonitor.self) private var monitor
-    var compact = false
+
+    private var awakeHelp: String {
+        "Prevent idle sleep with the lid open. In agent mode, the Mac can sleep after \(monitor.agentIdleMinutes) minutes of inactivity."
+    }
+
+    private var backpackHelp: String {
+        "Keep the Mac running with the lid closed. Backpack mode ends when Keep awake ends, battery charge reaches \(monitor.awake.minBattery)%, the Mac gets too hot, or Power Watch quits."
+    }
 
     var body: some View {
         let a = monitor.awake
-        VStack(alignment: .leading, spacing: compact ? 8 : 10) {
-            HStack {
-                Label {
-                    Text("Keep awake").foregroundStyle(.primary)
-                } icon: {
-                    Image(systemName: a.isAwake ? "cup.and.saucer.fill" : "moon.zzz.fill")
-                        .foregroundStyle(a.isAwake ? Color.accentColor : .secondary)
-                }
-                .font(.headline)
-                InfoTip(text: "Keeps the Mac awake when you do not use it. The lid must stay open; for a closed lid, also turn on Backpack mode. Select how long: while AI agents work, for 1, 3 or 8 hours, or until you turn it off.")
-                Spacer()
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: a.isAwake ? "cup.and.saucer.fill" : "moon.zzz.fill")
+                    .foregroundStyle(a.isAwake ? Color.accentColor : .secondary)
+                    .frame(width: 17)
+                    .accessibilityHidden(true)
+                Text("Keep awake").font(.headline)
+                Spacer(minLength: 4)
                 Picker("Keep awake", selection: Binding(get: { a.mode }, set: { a.setMode($0) })) {
                     ForEach(AwakeMode.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
                 .fixedSize()
-                .controlSize(compact ? .small : .regular)
-                .help("Keeps the Mac awake when you do not use it. The lid must stay open; for a closed lid, also turn on Backpack mode. Select how long: while AI agents work, for 1, 3 or 8 hours, or until you turn it off.")
+                .controlSize(.regular)
+                .disabled(a.lidBusy)
             }
+            .help(awakeHelp)
 
-            Toggle(isOn: Binding(get: { a.lidArmed }, set: { a.setLidMode($0) })) {
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
-                        Label("Backpack mode", systemImage: "backpack.fill")
-                        InfoTip(text: "Keeps the Mac awake and online with the lid closed, so AI agents keep working in your bag. Connect to your phone hotspot first. macOS asks for your password. Sleep comes back automatically when the mode ends, when the battery gets to the limit in Settings, when the Mac gets too hot, or when Power Watch quits.")
-                    }
-                    if !compact {
-                        Text("Keep running with the lid closed. Asks for your password.")
+            HStack(spacing: 7) {
+                Image(systemName: a.lidArmed ? "backpack.fill" : "backpack")
+                    .foregroundStyle(a.lidArmed ? Color.accentColor : .secondary)
+                    .frame(width: 17)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Backpack mode").font(.body.weight(.medium))
+                    if !a.helperInstalled && !a.lidBusy {
+                        Text("Approve the helper once to run with the lid closed.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if !a.lidArmed {
+                        Text("Keep running with the lid closed.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                Spacer(minLength: 4)
+                if a.lidBusy {
+                    ProgressView().controlSize(.small).accessibilityLabel("Updating Backpack mode")
+                }
+                Toggle("Backpack mode", isOn: Binding(get: { a.lidArmed }, set: { a.setLidMode($0) }))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.regular)
+                    .disabled(a.lidBusy)
+                    .accessibilityHint(backpackHelp)
             }
-            .toggleStyle(.switch)
-            .controlSize(compact ? .small : .regular)
-            .help("Keeps the Mac awake and online with the lid closed, so AI agents keep working in your bag. Connect to your phone hotspot first. macOS asks for your password. Sleep comes back automatically when the mode ends, when the battery gets to the limit in Settings, when the Mac gets too hot, or when Power Watch quits.")
+            .help(backpackHelp)
 
-            if a.hotspotWarning {
-                HotspotWarning(online: a.network.online, kind: a.network.kind, compact: compact)
-            }
-
-            HStack(spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(a.statusText)
-                    .foregroundStyle(a.isAwake ? .primary : .secondary)
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 2)
                 Label(a.network.kind, systemImage: a.network.symbol)
-                    .foregroundStyle(a.hotspotWarning || !a.network.online ? warningColor : Color.secondary)
-                    .help(a.network.hotspot ? "The Mac is on a phone hotspot. It stays online when you leave."
-                          : a.network.online ? "The Mac is online, but not on a phone hotspot"
-                          : "The Mac is not connected to a network")
+                    .fixedSize()
+                    .foregroundStyle(a.network.online ? Color.secondary : warningColor)
+                    .help(a.network.hotspot ? "Connected to a phone hotspot" :
+                          a.network.online ? "Connected without a phone hotspot" : "No network connection")
             }
             .font(.callout)
+            .foregroundStyle(.secondary)
 
-            if let reason = a.stopReason {
-                Text("Stopped: \(reason)")
-                    .font(.caption).foregroundStyle(.orange)
-            }
-
-            if a.sleepDisabled, !a.lidArmed {
-                HStack(alignment: .firstTextBaseline) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(warningColor)
-                    Text("Sleep is off when the lid closes. The Mac can get hot in a bag.")
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    Button("Turn sleep on") { a.restoreSleep() }
-                        .controlSize(.small)
-                }
-                .padding(8)
-                .background(warningColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-            }
-
-            if a.lidArmed, !compact {
-                Text("Do not keep a very busy Mac in a closed bag for a long time. It can get hot.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            SleepWarnings()
         }
     }
 }
 
-/// AI agent processes and their power.
+/// These rows inherit the spacing of the dashboard or menu panel and collapse
+/// entirely when there is nothing to report.
+struct SleepWarnings: View {
+    @Environment(PowerMonitor.self) private var monitor
+
+    var body: some View {
+        let a = monitor.awake
+        if a.hotspotWarning {
+            Label {
+                Text(a.network.online
+                     ? "Switch to a phone hotspot before you leave."
+                     : "Connect to a hotspot to get back online.")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "wifi.exclamationmark")
+                    .foregroundStyle(a.network.online ? Color.orange : warningColor)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background((a.network.online ? Color.orange : warningColor).opacity(0.10),
+                        in: RoundedRectangle(cornerRadius: 8))
+        }
+
+        if let reason = a.stopReason {
+            Label {
+                Text(reason).font(.callout).fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+            }
+        }
+
+        if a.sleepDisabled, !a.lidArmed, !a.lidBusy {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(warningColor)
+                Text("Closing the lid won’t put the Mac to sleep. It can overheat in a bag.")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Restore sleep") { a.restoreSleep() }
+                    .controlSize(.small)
+                    .fixedSize()
+            }
+            .padding(8)
+            .background(warningColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+        } else if a.lidArmed {
+            Text("Keep the Mac ventilated while it’s running.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct AgentsSection: View {
     @Environment(PowerMonitor.self) private var monitor
-    var compact = false
+
+    private var share: String {
+        let fraction = min(monitor.agentWatts / max(monitor.current?.mac ?? 0, 0.1), 1)
+        if fraction > 0 && fraction < 0.01 { return "Under 1%" }
+        return fraction.formatted(.percent.precision(.fractionLength(0)))
+    }
 
     var body: some View {
         let agents = monitor.agents
-        VStack(alignment: .leading, spacing: compact ? 6 : 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Label {
-                    Text("AI agents").foregroundStyle(.primary)
-                } icon: {
-                    Image(systemName: "sparkles").foregroundStyle(aiColor)
-                }
-                .font(.headline)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Image(systemName: "sparkles")
+                    .foregroundStyle(aiColor)
+                    .frame(width: 17)
+                    .accessibilityHidden(true)
+                Text("AI agents").font(.headline)
                 Spacer()
                 if !agents.isEmpty {
                     Text("\(agentWatts(monitor.agentWatts)) W")
@@ -111,81 +158,45 @@ struct AgentsSection: View {
                         .monospacedDigit()
                 }
             }
+            .help("Estimated local processor power, including processes started by each agent.")
             if agents.isEmpty {
-                Text("No AI agents are running.")
+                Text("No agents detected")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text("Power Watch tracks Codex, Claude Code, Gemini CLI, Cursor Agent, OpenCode, Aider, Goose, Ollama, LM Studio, llama.cpp and MLX.")
                     .font(.caption).foregroundStyle(.secondary)
-                if !compact {
-                    Text("Power Watch finds Claude Code, Codex, Gemini CLI, Cursor Agent, OpenCode, Aider, Goose, Ollama, LM Studio, llama.cpp and MLX.")
-                        .font(.caption2).foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                ForEach(compact ? Array(agents.prefix(3)) : agents) { g in
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(g.working ? Color.green : Color.secondary.opacity(0.4))
-                            .frame(width: 7, height: 7)
-                        Text(g.name)
-                        if !compact {
-                            Text("\(g.processes) \(g.processes == 1 ? "process" : "processes")")
-                                .foregroundStyle(.tertiary)
-                        }
-                        Spacer()
-                        Text(g.working ? "working" : "idle")
-                            .foregroundStyle(.secondary)
-                        Text("\(agentWatts(g.watts)) W")
-                            .monospacedDigit()
-                            .frame(minWidth: 48, alignment: .trailing)
-                    }
-                    .font(.callout)
-                    .help("\(g.name): \(g.processes) processes, \(Int(g.cpu.rounded()))% processor")
-                }
-                if !compact, monitor.current?.mac ?? 0 > 0 {
-                    let share = min(monitor.agentWatts / max(monitor.current?.mac ?? 1, 0.1), 1)
-                    Text("About \(Int((share * 100).rounded()))% of the power that the Mac uses (processor estimate)")
-                        .font(.caption2).foregroundStyle(.tertiary)
-                }
-            }
-        }
-    }
-}
-
-/// Agents often use very little local power (the model runs in the cloud), so show 2 decimals below 1 W.
-func agentWatts(_ w: Double) -> String { watts(w, digits: w < 1 ? 2 : 1) }
-
-/// Small info icon that shows an explanation when you hold the pointer on it.
-struct InfoTip: View {
-    let text: String
-    var body: some View {
-        Image(systemName: "info.circle")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .help(text)
-            .accessibilityLabel(text)
-    }
-}
-
-/// Stays on screen while Backpack mode is on and the Mac is not on a phone hotspot.
-struct HotspotWarning: View {
-    let online: Bool
-    let kind: String
-    var compact = false
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "wifi.exclamationmark").foregroundStyle(warningColor)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Not on a phone hotspot").font(.callout.weight(.semibold))
-                Text(online
-                     ? "The Mac is on \(kind). When you leave, it goes offline and the AI agents stop. Connect to your phone hotspot before you close the lid."
-                     : "The Mac is offline. Connect to your phone hotspot before you close the lid.")
-                    .font(compact ? .caption : .callout)
-                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ForEach(agents) { group in
+                    agentRow(group)
+                }
+                if monitor.current?.mac ?? 0 > 0 {
+                    Text("\(share) of Mac power, estimated from CPU use")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
-            Spacer(minLength: 0)
         }
-        .padding(10)
-        .background(warningColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(warningColor.opacity(0.5)))
+    }
+
+    private func agentRow(_ group: AgentGroup) -> some View {
+        let processes = "\(group.processes) \(group.processes == 1 ? "process" : "processes")"
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(group.working ? Color.green : Color.secondary.opacity(0.5))
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+            Text(group.name).fontWeight(.medium)
+            Text(processes).font(.caption).foregroundStyle(.secondary)
+            Spacer(minLength: 2)
+            Text(group.working ? "Active" : "Idle").foregroundStyle(.secondary)
+            Text("\(agentWatts(group.watts)) W")
+                .monospacedDigit()
+                .frame(minWidth: 50, alignment: .trailing)
+        }
+        .font(.callout)
+        .accessibilityElement(children: .combine)
+        .help("\(group.name) · \(processes) · \(Int(group.cpu.rounded()))% CPU")
     }
 }
+
+/// Two decimals make the low local power of cloud-based agents visible.
+func agentWatts(_ w: Double) -> String { watts(w, digits: w < 1 ? 2 : 1) }
