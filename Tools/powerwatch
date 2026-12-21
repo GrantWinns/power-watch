@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Controls Power Watch from a terminal or a script.
 #   powerwatch awake 8h        off | agents | 1h | 3h | 8h | always
-#   powerwatch backpack on     on | off   (on shows the macOS password dialog on the Mac)
+#   powerwatch backpack on     on | off   (on asks for a click in Power Watch after setup)
 #   powerwatch off             Keep awake and Backpack mode off
 #   powerwatch status          print the state
 set -euo pipefail
@@ -21,12 +21,20 @@ case "${1:-}" in
   *) usage ;;
 esac
 
-before=$(stat -f %m "$STATUS" 2>/dev/null || echo 0)
+before=$(stat -f %i "$STATUS" 2>/dev/null || echo 0)
 open -g "$url"
 # Wait for the app to write the new state (it also starts the app if it does not run).
-for i in {1..50}; do
-  now=$(stat -f %m "$STATUS" 2>/dev/null || echo 0)
-  [[ "$now" != "$before" ]] && break
+# Each write atomically replaces the file, including two replies in the same second.
+# An enable request can take longer if waiting for a local confirmation.
+attempts=50
+[[ "$url" == powerwatch://backpack/on ]] && attempts=300
+for ((i=0; i<attempts; i++)); do
+  now=$(stat -f %i "$STATUS" 2>/dev/null || echo 0)
+  if [[ "$now" != "$before" && "$now" != 0 ]]; then
+    busy=$(/usr/bin/plutil -extract backpackBusy raw -o - "$STATUS" 2>/dev/null || echo false)
+    [[ "$busy" == false ]] && { cat "$STATUS"; echo; exit 0; }
+  fi
   sleep 0.2
 done
-[[ -f "$STATUS" ]] && cat "$STATUS" && echo
+echo "Power Watch did not confirm the request. Check the app for details." >&2
+exit 1
