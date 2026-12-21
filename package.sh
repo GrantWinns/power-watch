@@ -4,7 +4,7 @@ set -euo pipefail
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 cd "${0:A:h}"
 
-./build.sh --no-install
+zsh ./build.sh --no-install
 VERSION=$(cat VERSION)
 NAME="Power Watch"
 DMG="dist/PowerWatch-$VERSION.dmg"
