@@ -7,10 +7,12 @@ enum Backpack {
     static let marker = executable + ".active"
 }
 
-// The daemon accepts only an initial lease and renewals. Invalidate the connection
-// to stop. No client-supplied strings, paths, scripts, pid or executable names.
+// Only the active lease holder can request a Wi-Fi refresh. The helper chooses
+// the interface. No client-supplied strings, paths, scripts or process names.
+// Invalidate the connection to stop.
 @objc(PowerWatchBackpack)
 protocol BackpackProtocol {
     func start(minimum: Int, deadline: Double, reply: @escaping (String?) -> Void)
     func renew(minimum: Int, deadline: Double, reply: @escaping (String?) -> Void)
+    func refreshWiFi(reply: @escaping (Bool) -> Void)
 }

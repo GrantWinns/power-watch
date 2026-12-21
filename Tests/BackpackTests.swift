@@ -25,6 +25,23 @@ struct BackpackTests {
         precondition(failure(Lease(minimum: 0, deadline: 1_000, refreshed: 100)))
         precondition(failure(Lease(minimum: 15, deadline: .infinity, refreshed: 100)))
 
+        // Synthetic routing snapshots only. Never issue a real Wi-Fi request.
+        var refresh = WiFiRefresh()
+        precondition(refresh.begin(at: 10))
+        precondition(!refresh.begin(at: 11))
+        refresh.finish(at: 12)
+        precondition(!refresh.begin(at: 9))
+        precondition(!refresh.begin(at: 911))
+        precondition(refresh.begin(at: 912))
+        let wifi = ["PrimaryInterface": "en0"]
+        precondition(WiFiRefresh.primary([:]) == nil)
+        precondition(WiFiRefresh.primary(["IPv4": wifi]) == "en0")
+        precondition(WiFiRefresh.primary(["IPv6": wifi]) == "en0")
+        precondition(WiFiRefresh.primary(["IPv4": wifi, "IPv6": wifi]) == "en0")
+        precondition(WiFiRefresh.primary(["IPv4": wifi, "IPv6": ["PrimaryInterface": "utun2"]]) == nil)
+        precondition(WiFiRefresh.primary(["IPv4": wifi, "IPv6": [:]]) == nil)
+        precondition(WiFiRefresh.primary(["IPv4": ["PrimaryInterface": ""]]) == nil)
+
         guard let client = BackpackInstaller.clientRequirement, let install = BackpackInstaller.installScript
         else { fatalError("Missing signed test binary or matching bundled helper") }
         for rule in [client, BackpackInstaller.daemonRequirement] {
@@ -65,6 +82,6 @@ struct BackpackTests {
         precondition(job["ProgramArguments"] as? [String] == [Backpack.executable, String(getuid()), client])
         precondition(job["MachServices"] as? [String: Bool] == [Backpack.service: true])
         precondition(job["KeepAlive"] as? [String: Bool] == ["SuccessfulExit": false])
-        print("Backpack lease, signing requirements, launchd job and installer shell syntax passed.")
+        print("Backpack lease, Wi-Fi refresh policy, signing, launchd and installer syntax passed.")
     }
 }

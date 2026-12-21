@@ -115,6 +115,13 @@ enum Remote {
             "network": awake.network.kind,
             "hotspot": awake.network.hotspot,
         ]
+        if awake.lidArmed {
+            let b = awake.backpack
+            s["internet"] = b.internet.state.rawValue
+            s["powerSource"] = b.power.state.rawValue
+            if let sent = b.lastRefresh { s["wifiRefreshRequested"] = sent }
+            if let issue = b.issue { s["backpackWarning"] = issue }
+        }
         if let until = awake.until { s["until"] = ISO8601DateFormatter().string(from: until) }
         if let reason = awake.stopReason { s["stopReason"] = reason }
         guard let body = try? JSONSerialization.data(withJSONObject: s, options: [.sortedKeys]) else { return }

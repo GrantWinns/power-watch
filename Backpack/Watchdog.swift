@@ -1,5 +1,49 @@
 import Foundation
 import IOKit
+import SystemConfiguration
+
+struct WiFiRefresh {
+    private var lastRequest: TimeInterval?
+    private var busy = false
+
+    mutating func begin(at uptime: TimeInterval) -> Bool {
+        guard !busy else { return false }
+        if let lastRequest, uptime - lastRequest < 15 * 60 { return false }
+        busy = true
+        return true
+    }
+
+    mutating func finish(at uptime: TimeInterval) {
+        busy = false
+        lastRequest = uptime
+    }
+
+    // Missing or conflicting routes (including a VPN on either stack) are
+    // never a reason to refresh the underlying physical interface.
+    static func primary(_ globals: [String: [String: Any]]) -> String? {
+        let key = kSCDynamicStorePropNetPrimaryInterface as String
+        guard let name = globals.values.first?[key] as? String, !name.isEmpty,
+              globals.values.allSatisfy({ $0[key] as? String == name }) else { return nil }
+        return name
+    }
+
+    static func interface() -> SCNetworkInterface? {
+        let keys = ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"]
+        guard let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface],
+              let state = SCDynamicStoreCopyMultiple(nil, keys as CFArray, nil) as? [String: [String: Any]],
+              let name = primary(state),
+              let wifi = interfaces.first(where: {
+                  SCNetworkInterfaceGetBSDName($0) as String? == name &&
+                  SCNetworkInterfaceGetInterfaceType($0) as String? == kSCNetworkInterfaceTypeIEEE80211 as String
+              }) else { return nil }
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOBSDNameMatching(kIOMainPortDefault, 0, name))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        guard IORegistryEntryCreateCFProperty(service, "IOBuiltin" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? Bool == true else { return nil }
+        return wifi
+    }
+}
 
 // All state and pmset calls are serialized on the main queue. One connected
 // Power Watch instance owns the lease. A heartbeat can never start a session.
@@ -10,6 +54,7 @@ private final class Watchdog {
     private var lease: Lease?
     private var timer: DispatchSourceTimer?
     private var ownsSleep = FileManager.default.fileExists(atPath: Backpack.marker)
+    private var wifiRefresh = WiFiRefresh()
 
     private func value(_ service: io_service_t, _ key: String) -> NSNumber? {
         guard service != 0 else { return nil }
@@ -85,6 +130,35 @@ private final class Watchdog {
         if owner == id { restore() }
     }
 
+    private func liveSession(_ id: UUID) -> Bool {
+        guard owner == id, ownsSleep, disabled, let lease else { return false }
+        return failure(lease) == nil
+    }
+
+    func refreshWiFi(_ id: UUID, reply: @escaping (Bool) -> Void) {
+        let start = ProcessInfo.processInfo.systemUptime
+        guard liveSession(id), wifiRefresh.begin(at: start) else {
+            reply(false)
+            return
+        }
+        // Keep potentially blocking system configuration calls off the lease
+        // timer's queue. Recheck ownership after lookup, before sending a hint.
+        DispatchQueue.global(qos: .utility).async { [self] in
+            let sent: Bool
+            if let wifi = WiFiRefresh.interface(), DispatchQueue.main.sync(execute: {
+                ProcessInfo.processInfo.systemUptime - start < 10 && liveSession(id)
+            }) {
+                sent = SCNetworkInterfaceForceConfigurationRefresh(wifi)
+            } else {
+                sent = false
+            }
+            DispatchQueue.main.async { [self] in
+                wifiRefresh.finish(at: ProcessInfo.processInfo.systemUptime)
+                reply(sent && owner == id)
+            }
+        }
+    }
+
     func restore() {
         guard ownsSleep else { return }
         timer?.cancel()
@@ -121,9 +195,14 @@ private final class Session: NSObject, BackpackProtocol {
         }
     }
 
+    func refreshWiFi(reply: @escaping (Bool) -> Void) {
+        DispatchQueue.main.async { [self] in watchdog.refreshWiFi(id, reply: reply) }
+    }
+
     func disconnect() { DispatchQueue.main.async { [self] in watchdog.disconnect(id) } }
 }
 
+#if !BACKPACK_TESTING
 @main
 private final class Service: NSObject, NSXPCListenerDelegate {
     let watchdog = Watchdog()
@@ -164,3 +243,4 @@ private final class Service: NSObject, NSXPCListenerDelegate {
         withExtendedLifetime((term, service, listener)) { dispatchMain() }
     }
 }
+#endif

@@ -89,13 +89,13 @@ The dashboard’s **Keep awake** menu and Quick Controls share the same modes.
 
 Backpack mode keeps your Mac awake with the lid closed. A network connection is still needed for cloud agents. Keep your Mac ventilated and monitor its temperature.
 
-1. Connect the Mac to your phone hotspot. (On home or office Wi-Fi, the Mac goes offline when you leave.)
+1. Connect to a network. If you plan to leave Wi-Fi range, connect to a phone hotspot first.
 2. Select a **Keep awake** mode.
 3. Set **Backpack mode** to on.
 4. On first use, approve the Backpack helper in the macOS administrator dialog. After setup you can switch Backpack mode on and off without re-entering a password, even after restarting Power Watch.
 5. Check the sleep and network indicators before closing the lid.
 
-**Settings → Keep Awake** also offers setup, repair and removal. Turn off Backpack mode before removing the helper or uninstalling the app. The helper is limited to one macOS account and the approved app build. A different build or account needs fresh approval. Power Watch never stores your password.
+**Settings → Backpack** also offers setup, repair and removal. Turn off Backpack mode before removing the helper or uninstalling the app. The helper is limited to one macOS account and the approved app build. A different build or account needs fresh approval. Power Watch never stores your password.
 
 Power Watch turns sleep on again automatically when:
 
@@ -106,15 +106,22 @@ Power Watch turns sleep on again automatically when:
 - the Mac gets too hot
 - Power Watch quits, crashes or stops renewing its session for 60 seconds
 
-The system helper only accepts signed Power Watch requests to start and renew a lid-sleep session. It restores normal sleep when the session ends. It leaves a pre-existing sleep override alone. A separate **Restore sleep** action is available for manual recovery and may require administrator approval.
+The system helper verifies the signed Power Watch client. It handles lid sleep and can request a Wi-Fi configuration refresh for the current session when the user enables recovery. It restores normal sleep when the session ends. It leaves a pre-existing sleep override alone. A separate **Restore sleep** action is available for manual recovery and may require administrator approval.
 
 If the lid is already closed when the session ends, the helper asks macOS to sleep immediately.
 
-When Keep awake is on, the menu bar shows a cup. When Backpack mode is on, it shows a backpack.
+The menu bar shows a cup for Keep awake, a backpack for Backpack mode and a warning triangle when a monitored connection or power issue needs attention.
 
-If Backpack mode is on and the Mac is not on a phone hotspot, Power Watch shows a connection warning in the window and the menu bar panel, includes the warning in the menu bar tooltip, and sends one notification. The warning stays until you connect to a hotspot or set Backpack mode to off. You can turn off this warning in Settings.
+### Backpack checks and overnight reports
 
-Hover over **Keep awake** or **Backpack mode** for a short explanation.
+Open **Settings → Backpack** to check your connection before leaving the Mac unattended. The menu bar and dashboard show the network type and the latest internet check separately.
+
+- **Internet checks** run only during Backpack mode or when you choose **Check Now**. Power Watch sends a small HTTPS request to Apple's captive.apple.com about once a minute and tries Google's www.gstatic.com if needed. No readings or agent details are sent. Checks reject redirects and unexpected content. Two failed rounds trigger an offline warning. Checks retry automatically with increasing delays up to one minute. A successful check means that a test endpoint responded. Individual services can still be unavailable.
+- **Automatically refresh Wi-Fi** is optional. After two continuous minutes of failed checks with an active Wi-Fi route, the helper can ask macOS to retry network configuration. It accepts no interface name or command from the client. It only targets the primary built-in Wi-Fi interface, skips missing, conflicting and tunnel routes, and limits requests to one per 15 minutes. The timeline records whether a request was sent. The app never cycles the radio, changes DNS, disables VPNs or restarts agents.
+- **Track Codex and Claude connections** is opt-in. While Backpack is active, the app looks for new Codex desktop PubSub and Claude Remote Control connection events in their local operational logs. The latest observed event can be stale. Unknown means there is no supported signal, including when tracking is off. Brief interruptions between samples may be missed. Power Watch doesn't read conversation history, retain log lines or determine whether tasks completed.
+- **Power alerts** warn when external power disappears for 10 seconds or the battery loses charge during sustained discharge on a charger. Enable **Warn if Backpack starts on battery** when you expect to be plugged in. The phone hotspot reminder is optional.
+- **Report** opens from Quick Controls, the dashboard, Settings or **⇧⌘R**. Choose the last 24 hours or **Overnight** (8 PM to 9 AM local time). Hover over the timeline to compare internet access, power and both agent signals. Gaps count as unrecorded time. A morning notification is available during the 9 AM hour when Backpack is active and at least an hour was recorded overnight.
+- Reports contain timestamps, battery percentages, lid position, connection states, power source and Wi-Fi refresh outcomes. **Settings → General → History** controls local storage of the last 24 hours and deletes both power history and reports. With saving off, data stays in memory until you quit. The CSV export covers the power chart.
 
 ### Remote control
 
@@ -177,7 +184,10 @@ Xcode is necessary.
 ```bash
 zsh ./build.sh --no-install  # build the universal app with its embedded helper
 zsh ./Tests/backpack.sh      # test the lease and installer without admin privileges
-zsh ./Tests/quick-controls.sh  # test the menu bar readings and mode changes
+zsh ./Tests/quick-controls.sh  # test controls, report retention and recovery timing
+zsh ./Tests/internet.sh         # exercise probes and retries with simulated responses
+zsh ./Tests/backpack-power.sh   # simulate charger loss, drain and recovery
+zsh ./Tests/agent-connections.sh  # test synthetic desktop connection events
 zsh ./Tests/updates.sh       # test release checks and notifications offline
 zsh ./build.sh               # build and install in ~/Applications
 zsh ./package.sh             # build the disk image in dist/
@@ -193,6 +203,8 @@ The app source is in [`Sources/`](Sources/). The separate [Backpack helper](Back
 | `Monitor.swift` | Samples, session totals, alerts, history file |
 | `Agents.swift` | Finds AI agent processes and measures their power |
 | `Awake.swift`, `BackpackInstaller.swift`, `BackpackProtocol.swift` | Keep awake, helper setup and communication |
+| `BackpackMonitor.swift`, `InternetCheck.swift`, `AgentConnections.swift`, `BackpackPower.swift` | Connectivity, power checks and alerts |
+| `BackpackHistory.swift`, `ReportView.swift` | Local 24-hour timeline and overnight report |
 | `Updates.swift`, `UpdateViews.swift` | GitHub release checks, saved update state, notifications and download controls |
 | `Remote.swift`, `Tools/powerwatch` | Remote control: `powerwatch://` links, status file, command |
 | `MainView.swift`, `MenuBar.swift`, `SettingsView.swift`, `AwakeViews.swift`, `Components.swift` | User interface |

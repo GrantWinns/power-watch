@@ -75,6 +75,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if UpdateChecker.isUpdateNotification(id) {
                 SettingsNavigation.shared.tab = .updates
                 WindowRouter.shared.show("settings")
+            } else if id.hasPrefix("backpack.") {
+                WindowRouter.shared.show("report")
             } else {
                 WindowRouter.shared.show("main")
             }
@@ -91,6 +93,8 @@ struct AppCommands: Commands {
         CommandGroup(after: .appInfo) {
             Button("Quick Controls") { QuickPanelController.shared.toggle() }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
+            Button("Backpack Report…") { open(openWindow, id: "report") }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
             Divider()
             Button("Check for Updates…") {
                 SettingsNavigation.shared.tab = .updates
@@ -128,6 +132,13 @@ struct PowerWatchApp: App {
             guard let request else { return }
             open(openWindow, id: request.id)
         }
+
+        Window("Backpack Report", id: "report") {
+            BackpackReportView().environment(monitor)
+        }
+        .windowResizability(.contentMinSize)
+        .handlesExternalEvents(matching: [])
+        .defaultSize(width: 670, height: 540)
 
         Window("Power Watch Settings", id: "settings") {
             SettingsView().environment(monitor)

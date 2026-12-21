@@ -11,6 +11,7 @@ struct MenuBarPanel: View {
                     glance(reading)
                     Divider()
                     controls
+                    BackpackStatusRow()
                     SleepWarnings()
                     if monitor.weakCharger { WeakChargerBanner(reading: reading, compact: true) }
                 } else {
@@ -130,7 +131,7 @@ struct MenuBarPanel: View {
         if a.mode == .agents && a.holding {
             return monitor.agentsWorking ? "Agents active" : "Agents idle · \(monitor.agentIdleMinutes) min limit"
         }
-        if a.lidArmed { return a.lidClosed ? "Awake with lid closed" : "Lid sleep paused" }
+        if a.lidArmed { return a.lidClosed ? "Awake with lid closed" : "Lid sleep disabled" }
         return a.statusText
     }
 

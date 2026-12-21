@@ -14,3 +14,6 @@ xcrun swiftc -swift-version 5 -parse-as-library -enable-testing -emit-module -em
 xcrun swiftc -swift-version 5 -parse-as-library -I "$tmp" -L "$tmp" -lPowerWatch \
   Tests/QuickControlsTests.swift -o "$tmp/test"
 "$tmp/test"
+xcrun swiftc -swift-version 5 -parse-as-library -I "$tmp" -L "$tmp" -lPowerWatch \
+  Tests/ReportTests.swift -o "$tmp/report"
+"$tmp/report" "$tmp"

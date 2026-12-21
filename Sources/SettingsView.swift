@@ -4,7 +4,7 @@ import ServiceManagement
 @MainActor @Observable
 final class SettingsNavigation {
     static let shared = SettingsNavigation()
-    enum Tab { case general, awake, updates }
+    enum Tab { case general, awake, backpack, updates }
     var tab: Tab = .general
 }
 
@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var confirmClear = false
     @State private var confirmRemove = false
+    @State private var preflight = InternetCheck()
 
     var body: some View {
         @Bindable var navigation = SettingsNavigation.shared
@@ -20,11 +21,12 @@ struct SettingsView: View {
             Picker("Settings", selection: $navigation.tab) {
                 Text("General").tag(SettingsNavigation.Tab.general)
                 Text("Keep Awake").tag(SettingsNavigation.Tab.awake)
+                Text("Backpack").tag(SettingsNavigation.Tab.backpack)
                 Text("Updates").tag(SettingsNavigation.Tab.updates)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(maxWidth: 380)
+            .frame(maxWidth: 458)
             .padding(.vertical, 12)
             if navigation.tab != .updates, UpdateChecker.shared.available != nil {
                 UpdateBanner().padding(.horizontal, 18).padding(.bottom, 10)
@@ -34,6 +36,7 @@ struct SettingsView: View {
                 switch navigation.tab {
                 case .general: general
                 case .awake: awakeSettings
+                case .backpack: backpackSettings
                 case .updates: UpdatesSection()
                 }
             }
@@ -41,10 +44,10 @@ struct SettingsView: View {
             .id(navigation.tab)
         }
         .frame(width: 510, height: 525)
-        .confirmationDialog("Delete the last 24 hours of power history?", isPresented: $confirmClear) {
+        .confirmationDialog("Delete power history and the Backpack report?", isPresented: $confirmClear) {
             Button("Delete History", role: .destructive) { monitor.clearHistory() }
         } message: {
-            Text("This clears the chart and saved samples on this Mac. This can’t be undone.")
+            Text("This clears the chart, readings and connection history on this Mac. This can’t be undone.")
         }
         .confirmationDialog("Remove the Backpack helper?", isPresented: $confirmRemove) {
             Button("Remove Helper", role: .destructive) { monitor.awake.removeHelper() }
@@ -55,7 +58,10 @@ struct SettingsView: View {
             launchAtLogin = SMAppService.mainApp.status == .enabled
             Dock.windowOpened()
         }
-        .onDisappear { Dock.windowClosed() }
+        .onDisappear {
+            preflight.update(enabled: false, pathAvailable: false, now: .now)
+            Dock.windowClosed()
+        }
     }
 
     @ViewBuilder private var general: some View {
@@ -112,8 +118,57 @@ struct SettingsView: View {
             }
             Toggle("Keep the display on", isOn: $awake.keepDisplayOn)
         }
-        Section("Backpack mode") {
-            Toggle("Warn when a phone hotspot isn’t connected", isOn: $awake.requireHotspot)
+        Section {
+            Button("Backpack settings and alerts…") { SettingsNavigation.shared.tab = .backpack }
+        }
+    }
+
+    @ViewBuilder private var backpackSettings: some View {
+        @Bindable var awake = monitor.awake
+        @Bindable var b = monitor.backpack
+        Section("Connection") {
+            Toggle("Check internet access", isOn: $b.checkInternet)
+            Text("While Backpack is on, check Apple about once a minute and try Google if Apple doesn’t respond. No readings are sent.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                let check = awake.lidArmed ? b.internet : preflight
+                Button("Check Now") {
+                    if awake.lidArmed {
+                        b.internet.checkNow()
+                    } else {
+                        preflight.update(enabled: false, pathAvailable: false, now: .now)
+                        preflight.update(enabled: true, pathAvailable: awake.network.online, now: .now)
+                    }
+                }
+                .disabled(check.isChecking || !b.checkInternet)
+                Spacer()
+                if check.isChecking {
+                    ProgressView().controlSize(.small)
+                } else if let time = check.lastChecked, b.checkInternet {
+                    Text(check.state == .online ? "Reachable" : "Check failed")
+                        .foregroundStyle(check.state == .online ? Color.green : warningColor)
+                    Text(time, style: .time).foregroundStyle(.secondary)
+                }
+            }
+            Toggle("Automatically refresh Wi-Fi", isOn: $b.repairWiFi)
+                .disabled(!b.checkInternet)
+            Text("After two minutes offline, ask macOS to refresh built-in Wi-Fi. Skips tunnel routes. Limited to once every 15 minutes.")
+                .font(.caption).foregroundStyle(.secondary)
+            Toggle("Track Codex and Claude connections", isOn: $b.watchAgents)
+            Text("Reads new connection events from local desktop app logs. Reports store status changes only. Task progress stays private.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Section("Alerts") {
+            Toggle("Power, connection and morning alerts", isOn: $b.alerts)
+            Toggle("Warn if Backpack starts on battery", isOn: $b.expectAC)
+            Toggle("Remind me to use a phone hotspot", isOn: $awake.requireHotspot)
+        }
+        Section {
+            Button("Open Backpack Report…") { WindowRouter.shared.show("report") }
+            Text("Reports use the 24-hour history setting in General. Turn off saved history to keep new readings only until you quit.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Section("Helper") {
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
                     Label(awake.helperInstalled ? "Helper installed" : awake.helperPresent ? "Helper needs approval" : "Set up the helper",

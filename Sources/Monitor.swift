@@ -95,6 +95,7 @@ final class PowerMonitor {
     var agentWatts: Double { agents.reduce(0) { $0 + $1.watts } }
     var agentsWorking: Bool { agents.contains { $0.working } }
     let awake = AwakeController()
+    var backpack: BackpackMonitor { awake.backpack }
     // Menu bar label state, only written when it actually changes.
     private(set) var menuText = ""
     private(set) var menuSymbol = "bolt.fill"
@@ -105,6 +106,7 @@ final class PowerMonitor {
     var keepHistory: Bool {
         didSet {
             Prefs.set(keepHistory, Prefs.keepHistory)
+            backpack.saveReports = keepHistory
             if keepHistory { save() } else { History.delete() }
         }
     }
@@ -265,7 +267,7 @@ final class PowerMonitor {
         if weak != weakCharger { weakCharger = weak }
         if weak, !weakNotified {
             weakNotified = true
-            if alertWeakCharger {
+            if alertWeakCharger && !(awake.lidArmed && backpack.alerts) {
                 let w = r.charger?.watts ?? 0
                 Notifier.post(id: "weak",
                               title: "Charger too weak",
@@ -367,6 +369,7 @@ final class PowerMonitor {
 
     func clearHistory() {
         samples.removeAll()
+        backpack.clear()
         History.delete()
         revision &+= 1
     }

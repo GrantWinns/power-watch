@@ -63,10 +63,11 @@ final class QuickPanelController: NSObject, NSPopoverDelegate {
             let both = monitor.menuStyle == .both
             let compact = text.replacingOccurrences(of: " W", with: "W")
                 .replacingOccurrences(of: " · ", with: " ")
-            let symbol = awake.lidArmed ? "backpack.fill"
+            let issue = awake.lidArmed ? monitor.backpack.issue : nil
+            let symbol = issue != nil ? "exclamationmark.triangle.fill" : awake.lidArmed ? "backpack.fill"
                 : awake.isAwake && !monitor.weakCharger ? "cup.and.saucer.fill" : monitor.menuSymbol
             let detail = [text, awake.lidArmed ? "Backpack mode on" : nil, awake.statusText,
-                          awake.hotspotWarning ? "No phone hotspot" : nil,
+                          issue, awake.hotspotWarning ? "No phone hotspot" : nil,
                           monitor.weakCharger ? "Weak charger" : nil].compactMap { $0 }
                 .filter { !$0.isEmpty }.joined(separator: ", ")
             let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)

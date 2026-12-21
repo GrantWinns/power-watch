@@ -51,6 +51,7 @@ struct NetworkState: Equatable {
 @Observable
 @MainActor
 final class AwakeController {
+    let backpack = BackpackMonitor()
     private(set) var mode: AwakeMode = .off
     private(set) var until: Date?
     /// The user turned on Backpack mode and the watchdog runs.
@@ -100,7 +101,7 @@ final class AwakeController {
         let d = UserDefaults.standard
         keepDisplayOn = d.bool(forKey: Prefs.keepDisplay)
         minBattery = d.object(forKey: Prefs.minBattery) as? Int ?? 15
-        requireHotspot = d.object(forKey: Prefs.requireHotspot) as? Bool ?? true
+        requireHotspot = d.object(forKey: Prefs.requireHotspot) as? Bool ?? false
         root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         readSystem()
 
@@ -142,7 +143,7 @@ final class AwakeController {
             return
         }
         let ok = BackpackInstaller.authorize(script, prompt:
-            "Allow Power Watch to install its Backpack helper for this account. It manages lid sleep until removed in Settings.")
+            "Install the Backpack helper for this account. It manages lid sleep and can request a Wi-Fi refresh during Backpack mode if enabled in Settings.")
         stopReason = ok ? nil : "Backpack setup was canceled or could not finish."
     }
 
@@ -173,6 +174,24 @@ final class AwakeController {
         }
         guard helperInstalled else { return }
         armLid()
+    }
+
+    /// Success means macOS accepted the request. Only an internet check can
+    /// confirm recovery. A delayed result must belong to this same session.
+    func refreshWiFi(completion: @escaping (Bool) -> Void) {
+        guard lidArmed, !lidBusy, let session = connection else { completion(false); return }
+        var pending = true
+        let reply: (Bool) -> Void = { [weak self, weak session] sent in
+            DispatchQueue.main.async {
+                guard pending else { return }
+                pending = false
+                completion(sent && session != nil && self?.connection === session && self?.lidArmed == true)
+            }
+        }
+        guard let proxy = session.remoteObjectProxyWithErrorHandler({ _ in reply(false) }) as? BackpackProtocol
+        else { reply(false); return }
+        proxy.refreshWiFi(reply: reply)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { reply(false) }
     }
 
     /// Explicit manual recovery only, e.g. from older Power Watch versions.
@@ -222,6 +241,7 @@ final class AwakeController {
         } else if !hotspotWarning {
             hotspotNotified = false
         }
+        if let r { backpack.sample(r, awake: self, now: now) }
         refreshAssertion()
         Remote.writeStatus()
     }
@@ -237,7 +257,7 @@ final class AwakeController {
         if lidBusy { return "Updating Backpack mode…" }
         if lidArmed {
             if lidClosed { return "Awake with lid closed" }
-            return hotspotWarning ? "Lid sleep paused" : "Ready for the lid to close"
+            return "Lid sleep disabled"
         }
         switch mode {
         case .off: return sleepDisabled ? "Lid-close sleep is off" : "Normal sleep"
@@ -339,6 +359,7 @@ final class AwakeController {
         let session = connection
         connection = nil
         session?.invalidate()
+        if lidArmed { backpack.end() }
         lidArmed = false
         pendingStart = false
         lidBusy = true
@@ -364,6 +385,7 @@ final class AwakeController {
     }
 
     private func releaseAll() {
+        if lidArmed { backpack.end() }
         connection?.invalidate()
         connection = nil
         if assertion != 0 { IOPMAssertionRelease(assertion); assertion = 0 }

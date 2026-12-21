@@ -42,7 +42,7 @@ struct KeepAwakeSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Backpack mode").font(.body.weight(.medium))
                     if !a.helperInstalled && !a.lidBusy {
-                        Text("Approve the helper once to run with the lid closed.")
+                        Text(a.helperPresent ? "Approve this build once to resume Backpack mode." : "Approve the helper once to run with the lid closed.")
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     } else if !a.lidArmed {
@@ -76,6 +76,7 @@ struct KeepAwakeSection: View {
             .font(.callout)
             .foregroundStyle(.secondary)
 
+            BackpackStatusRow()
             SleepWarnings()
         }
     }
@@ -200,3 +201,51 @@ struct AgentsSection: View {
 
 /// Two decimals make the low local power of cloud-based agents visible.
 func agentWatts(_ w: Double) -> String { watts(w, digits: w < 1 ? 2 : 1) }
+
+/// The network label is a route. This row separately shows the result of a
+/// real request and keeps the report accessible after a session ends.
+struct BackpackStatusRow: View {
+    @Environment(PowerMonitor.self) private var monitor
+
+    var body: some View {
+        let b = monitor.backpack
+        if monitor.awake.lidArmed || b.hasReport {
+            HStack(spacing: 7) {
+                if monitor.awake.lidArmed {
+                    if let issue = b.issue {
+                        Label(issue, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(warningColor)
+                    } else {
+                        switch b.internet.state {
+                        case .online:
+                            Label("Internet verified", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                        case .checking:
+                            Label("Checking internet…", systemImage: "globe")
+                        case .off:
+                            Text("Internet checks off").foregroundStyle(.secondary)
+                        case .offline:
+                            Text("Offline").foregroundStyle(warningColor)
+                        }
+                    }
+                    if b.checkInternet {
+                        Button { b.internet.checkNow() } label: {
+                            Label("Check now", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(b.internet.isChecking)
+                        .help("Check internet access now")
+                    }
+                } else {
+                    Label("Backpack history", systemImage: "clock.arrow.circlepath")
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 2)
+                Button("Report") { WindowRouter.shared.show("report") }
+                    .controlSize(.small)
+                    .help("Review power, internet and agent connections")
+            }
+            .font(.callout)
+        }
+    }
+}
