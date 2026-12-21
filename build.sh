@@ -1,10 +1,11 @@
 #!/bin/zsh
 # Builds "Power Watch.app" (Apple Silicon + Intel) and installs it into ~/Applications.
-#   ./build.sh            build + install locally
-#   ./build.sh --no-install  build only (used by package.sh)
+#   zsh ./build.sh            build + install locally
+#   zsh ./build.sh --no-install  build only (used by package.sh)
 set -euo pipefail
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 cd "${0:A:h}"
+export CLANG_MODULE_CACHE_PATH=${CLANG_MODULE_CACHE_PATH:-"$PWD/.swift-module-cache"}
 
 VERSION=$(cat VERSION)
 APP="build/Power Watch.app"
@@ -20,10 +21,13 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 
+# Sign the nested executable first. The app embeds its exact digest for setup.
+/bin/zsh ./Backpack/build.sh
+
 # App: one binary for each chip, joined into a universal binary
 for arch in arm64 x86_64; do
   xcrun swiftc -O -swift-version 5 -parse-as-library -target $arch-apple-macos14.0 \
-    Sources/*.swift -o build/PowerWatch-$arch
+    Sources/*.swift build/BackpackDigest.swift -o build/PowerWatch-$arch
 done
 lipo -create build/PowerWatch-arm64 build/PowerWatch-x86_64 -output "$APP/Contents/MacOS/PowerWatch"
 
@@ -54,10 +58,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 # Command-line control (see README, "Remote control")
-cp Tools/powerwatch "$APP/Contents/Resources/powerwatch"
+/usr/bin/install -m 755 Tools/powerwatch "$APP/Contents/Resources/powerwatch"
 
 # Ad-hoc signature (no Apple Developer ID). Required for the app to launch on Apple Silicon.
-codesign --force --deep -s - "$APP"
+codesign --force --options runtime -s - "$APP"
+codesign --verify --deep --strict "$APP"
 
 [[ "${1:-}" == "--no-install" ]] && { echo "Built: $APP"; exit 0; }
 
