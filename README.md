@@ -1,8 +1,17 @@
 # Power Watch
 
-Power Watch is a macOS menu bar app for MacBooks. It shows the power (watts) that the charger supplies and how the Mac uses it. It also keeps the Mac awake for AI agents, also with the lid closed.
+Power Watch shows where your MacBook’s power goes. Track charger input, battery draw and local AI agent activity in the menu bar or dashboard. Keep your Mac awake for a set time or while agents work.
 
-![Power Watch window](docs/screenshot.png)
+![Power Watch dashboard showing live charger input, battery charge, agent activity and power history](docs/screenshot.png)
+
+<details>
+<summary>Menu bar panel</summary>
+
+<img src="docs/menu.png" width="340" alt="Quick Controls showing live watts, a five-minute chart, Persistent and Backpack mode">
+
+</details>
+
+*Screenshots use sample readings.*
 
 ## Download
 
@@ -12,11 +21,11 @@ Power Watch is a macOS menu bar app for MacBooks. It shows the power (watts) tha
 2. Drag **Power Watch** to **Applications**.
 3. Open Power Watch from Applications or from Spotlight.
 
-### First start: macOS stops the app
+### First launch
 
-Power Watch does not have an Apple registration. Thus, macOS shows this message: *"Apple could not verify Power Watch"*.
+These open-source builds use ad hoc signatures. macOS may ask you to approve a downloaded build. Only continue if you trust the source.
 
-To open the app:
+If macOS blocks the first launch, follow these steps.
 
 1. Click **Done**.
 2. Open **System Settings → Privacy & Security**.
@@ -25,16 +34,32 @@ To open the app:
 5. Type your Mac password.
 6. Click **Open Anyway** again.
 
-Do this procedure one time only.
+### Updates
+
+Starting with 1.2.0, Power Watch checks the [latest stable GitHub release](https://github.com/GrantWinns/power-watch/releases/latest) daily. For older versions, install a build that includes the checker once to begin receiving updates.
+
+- When a new version is available, macOS can show a notification. Click it to view **Settings → Updates**. The app requests notification permission when needed.
+- The dashboard, menu bar panel and Settings show the update even if you dismiss the notification, restart offline or disable macOS notifications.
+- **Download** opens the official disk image in your browser. Quit Power Watch, open the disk image and replace your existing copy. If the release has no matching disk image, **View Release** opens the release page instead.
+- Use **Power Watch → Check for Updates** anytime. Turn off automatic checks in **Settings → Updates** to check only on demand.
 
 ## Function
 
+### Quick Controls
+
+Click the watts in the menu bar to see live power, battery charge, the last five minutes of activity and the current sleep settings. The panel stays available after you close the dashboard. In Power Watch, you can also press **⇧⌘P** or click the **Quick Controls** toolbar button.
+
+- **Persistent** keeps your Mac awake until you turn it off or a safety limit is reached.
+- **Backpack** lets the Mac keep running with the lid closed. It uses the selected mode, defaulting to **Agents** if no mode is active. To run indefinitely with the lid closed, select both **Persistent** and **Backpack**.
+- If you turn off **Persistent** while **Backpack** is active, the Mac switches to **Agents**. Select **Off** to end both.
+- Select **1h**, **3h** or **8h** for a timer. The panel shows the end time.
+
 ### Power
 
-- **Menu bar:** Shows the power now. You can select a different value in Settings (power that the Mac uses, battery charge, or both).
-- **Power coming in:** The total power from the charger. The bar below it shows the part that the Mac uses (orange), the part that goes into the battery (green) and the unused charger power (gray).
+- **Menu bar** shows battery draw when unplugged and charger input when plugged in. If charger telemetry is unavailable, it shows the charge percentage. In **Settings → General** you can also choose Mac usage, charge, both live power and charge, or just the icon.
+- **Charger input:** The total power from the charger. The bar below it shows the part that the Mac uses (orange), the part that goes into the battery (green) and the unused charger power (gray).
 - **Charger:** The charger rating (for example 96 W) and the voltage and current that the Mac and the charger agreed on (for example 20 V · 4.8 A).
-- **Energy in / Energy used:** The energy (Wh) since you connected or disconnected the charger.
+- **Energy in / Used:** The energy (Wh) since you connected or disconnected the charger.
 - **Peak:** The highest power since you connected or disconnected the charger.
 - **Chart:** The power during the last 1 minute to 24 hours. Move the pointer on the chart to see the values. The dashed line shows the average. Keyboard: **⌘1** to **⌘6** select the period.
 - **Battery:** The charge, the health, the capacity (mAh) and the number of charge cycles.
@@ -51,7 +76,7 @@ The power is an estimate from the processor. Agents that use a model in the clou
 
 ### Keep awake
 
-Select a mode in the **Keep awake** menu (main window or menu bar panel):
+The dashboard’s **Keep awake** menu and Quick Controls share the same modes.
 
 | Mode | Function |
 | --- | --- |
@@ -62,30 +87,34 @@ Select a mode in the **Keep awake** menu (main window or menu bar panel):
 
 ### Backpack mode (lid closed)
 
-macOS sleeps when you close the lid. **Backpack mode** stops this. AI agents continue to work, and the Mac stays connected to Wi-Fi or to your phone hotspot. You can close the Mac and put it in your bag.
+Backpack mode keeps your Mac awake with the lid closed. A network connection is still needed for cloud agents. Keep your Mac ventilated and monitor its temperature.
 
 1. Connect the Mac to your phone hotspot. (On home or office Wi-Fi, the Mac goes offline when you leave.)
 2. Select a **Keep awake** mode.
 3. Set **Backpack mode** to on.
-4. Type your Mac password. (macOS asks for it each time.)
-5. Close the lid.
+4. On first use, approve the Backpack helper in the macOS administrator dialog. After setup you can switch Backpack mode on and off without re-entering a password, even after restarting Power Watch.
+5. Check the sleep and network indicators before closing the lid.
+
+**Settings → Keep Awake** also offers setup, repair and removal. Turn off Backpack mode before removing the helper or uninstalling the app. The helper is limited to one macOS account and the approved app build. A different build or account needs fresh approval. Power Watch never stores your password.
 
 Power Watch turns sleep on again automatically when:
 
 - you set Backpack mode to off, or you select **Off**
 - the time of the mode ends
 - no AI agent works for 10 minutes (mode **While AI agents work**)
-- the battery charge decreases to 15% (on battery power)
+- the battery reaches the cutoff (15% by default, adjustable in Settings)
 - the Mac gets too hot
-- Power Watch quits or stops
+- Power Watch quits, crashes or stops renewing its session for 60 seconds
 
-If the lid is closed at that time, the Mac goes to sleep immediately.
+The system helper only accepts signed Power Watch requests to start and renew a lid-sleep session. It restores normal sleep when the session ends. It leaves a pre-existing sleep override alone. A separate **Restore sleep** action is available for manual recovery and may require administrator approval.
+
+If the lid is already closed when the session ends, the helper asks macOS to sleep immediately.
 
 When Keep awake is on, the menu bar shows a cup. When Backpack mode is on, it shows a backpack.
 
-If Backpack mode is on and the Mac is not on a phone hotspot, Power Watch shows a red warning in the window and the menu bar panel, adds a Wi-Fi warning icon to the menu bar, and sends one notification. The warning stays until you connect to a hotspot or set Backpack mode to off. You can turn off this warning in Settings.
+If Backpack mode is on and the Mac is not on a phone hotspot, Power Watch shows a connection warning in the window and the menu bar panel, includes the warning in the menu bar tooltip, and sends one notification. The warning stays until you connect to a hotspot or set Backpack mode to off. You can turn off this warning in Settings.
 
-Hold the pointer on the ⓘ icons next to **Keep awake** and **Backpack mode** to see a short explanation.
+Hover over **Keep awake** or **Backpack mode** for a short explanation.
 
 ### Remote control
 
@@ -100,7 +129,7 @@ powerwatch off            # Keep awake and Backpack mode off
 powerwatch status         # print the state
 ```
 
-Each command prints the new state. The commands use links, which also work in Shortcuts and in `open`:
+Each command reports the app’s state. Check `backpack` to confirm activation and `backpackSetup` to confirm that the helper is installed. The commands use links, which also work in Shortcuts and in `open`:
 
 | Link | Function |
 | --- | --- |
@@ -110,20 +139,14 @@ Each command prints the new state. The commands use links, which also work in Sh
 
 A link starts Power Watch if it does not run. Power Watch writes its state to `~/Library/Application Support/Power Watch/status.json` after each change.
 
-Backpack mode still asks for your Mac password on the Mac. A link cannot skip this. Thus, set Backpack mode to on before you walk away. Keep awake modes do not need a password.
-
-**CAUTION:** A Mac that works in a closed bag can get hot. Do not keep a very busy Mac in a closed bag for a long time.
-
-If sleep stays off (for example, after a restart), Power Watch shows a warning. Click **Turn sleep on**.
-
-You can change the battery limit, the agent idle time and the display setting in **Settings** (⌘,).
+Set up the helper inside Power Watch before using a link. Because links can come from websites, enabling Backpack mode or changing an active Backpack session via a link requires a local confirmation click. Links cannot install the helper. The normal in-app toggle needs no confirmation after setup.
 
 ### Alerts
 
 In **Settings**, you can turn on these alerts:
 
-- **The charger is too weak:** The charger is connected, but the battery charge decreases. Use a charger with more watts.
-- **The battery charge is at 80%** (or 85, 90, 95, 100%): You can disconnect the charger.
+- **Charger is too weak** warns when the Mac drains the battery while plugged in.
+- **Battery reaches** notifies you at the selected threshold (80%, 85%, 90%, 95% or 100%).
 
 ### History and export
 
@@ -139,7 +162,7 @@ Power Watch starts when you log in. It shows only in the menu bar. To stop this,
 - When the window is closed, Power Watch uses approximately 0–1% of the CPU. It reads the battery data one time every 5 seconds.
 - When the window or the menu bar panel is open, it reads the data one time every second.
 - The AI agent scan occurs one time every 5 seconds. It takes approximately 1 ms.
-- Power Watch does not send data. The history file is in `~/Library/Application Support/Power Watch/`.
+- Power history and agent activity stay local. Update checks contact the public GitHub Releases API without including your readings or agent details. The history file is in `~/Library/Application Support/Power Watch/`.
 
 ## Requirements
 
@@ -152,21 +175,28 @@ Power Watch starts when you log in. It shows only in the menu bar. To stop this,
 Xcode is necessary.
 
 ```bash
-./build.sh      # build the app and install it in ~/Applications
-./package.sh    # build the disk image in dist/
+zsh ./build.sh --no-install  # build the universal app with its embedded helper
+zsh ./Tests/backpack.sh      # test the lease and installer without admin privileges
+zsh ./Tests/quick-controls.sh  # test the menu bar readings and mode changes
+zsh ./Tests/updates.sh       # test release checks and notifications offline
+zsh ./build.sh               # build and install in ~/Applications
+zsh ./package.sh             # build the disk image in dist/
 ```
 
-The source code is in [`Sources/`](Sources/):
+For release notifications, publish a stable GitHub release tagged `vX.Y.Z` or `X.Y.Z` with the matching `PowerWatch-X.Y.Z.dmg` from `package.sh`. A branch or tag on its own does not trigger an update. The app never runs downloaded code automatically.
+
+The app source is in [`Sources/`](Sources/). The separate [Backpack helper](Backpack/) is signed before the app so that the installer can verify the exact binary. The launch daemon and executable are installed only with local approval at `/Library/LaunchDaemons/local.powerwatch.backpack.plist` and `/Library/PrivilegedHelperTools/local.powerwatch.backpack`.
 
 | File | Contents |
 | --- | --- |
 | `Reader.swift` | Reads the battery and charger data from IOKit |
 | `Monitor.swift` | Samples, session totals, alerts, history file |
 | `Agents.swift` | Finds AI agent processes and measures their power |
-| `Awake.swift` | Keep awake and Backpack mode |
+| `Awake.swift`, `BackpackInstaller.swift`, `BackpackProtocol.swift` | Keep awake, helper setup and communication |
+| `Updates.swift`, `UpdateViews.swift` | GitHub release checks, saved update state, notifications and download controls |
 | `Remote.swift`, `Tools/powerwatch` | Remote control: `powerwatch://` links, status file, command |
 | `MainView.swift`, `MenuBar.swift`, `SettingsView.swift`, `AwakeViews.swift`, `Components.swift` | User interface |
-| `App.swift` | App start, windows, menu commands |
+| `App.swift`, `QuickPanelController.swift` | App start, windows, menu commands and the native menu bar button |
 
 ## License
 
