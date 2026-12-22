@@ -13,6 +13,10 @@ struct BackpackSegment: Codable, Equatable {
     var startPercent: Int
     var endPercent: Int
     var refreshSent: Bool?
+    // Optional for compatibility with older reports. Only set on an observed stop.
+    var stoppedAt: Date? = nil
+
+    var length: TimeInterval { max(0, end.timeIntervalSince(start)) }
 
     func matches(_ other: Self) -> Bool {
         internet == other.internet && power == other.power && codex == other.codex
@@ -31,6 +35,7 @@ struct BackpackSegment: Codable, Equatable {
             segment.end = range.end
             segment.endPercent = startPercent
         }
+        if let stoppedAt = segment.stoppedAt, stoppedAt > range.end { segment.stoppedAt = nil }
         return segment
     }
 }
@@ -40,6 +45,30 @@ struct BackpackReport {
     let end: Date
     let segments: [BackpackSegment]
     let isLive: Bool
+
+    enum Coverage: String, CaseIterable {
+        case recorded = "Recorded"
+        case notMonitoring = "Not monitoring"
+        case unrecorded = "No readings"
+    }
+
+    var recordedSeconds: TimeInterval { segments.reduce(0) { $0 + $1.length } }
+    var unrecordedSeconds: TimeInterval { max(0, end.timeIntervalSince(start) - recordedSeconds) }
+    var hasInterruption: Bool {
+        segments.contains {
+            $0.length > 0 && ($0.internet == .offline || $0.codex == .disconnected || $0.claude == .disconnected)
+        }
+    }
+
+    // Only a confirmed stop can label a gap as inactive. Older records and
+    // missing samples during an armed session are not evidence of inactivity.
+    func coverage(at time: Date) -> Coverage {
+        guard time >= start, time <= end else { return .unrecorded }
+        if segments.contains(where: { $0.start <= time && time < $0.end }) { return .recorded }
+        if let previous = segments.last(where: { $0.start <= time }),
+           let stoppedAt = previous.stoppedAt, stoppedAt <= time { return .notMonitoring }
+        return .unrecorded
+    }
 }
 
 struct BackpackHistory {
@@ -57,7 +86,9 @@ struct BackpackHistory {
             guard item.end >= item.start, (0...100).contains(item.startPercent),
                   (0...100).contains(item.endPercent), let clipped = item.clipped(to: range),
                   clipped.start >= (segments.last?.end ?? range.start) else { continue }
-            segments.append(clipped)
+            var valid = clipped
+            if let stop = valid.stoppedAt, stop < valid.end { valid.stoppedAt = nil }
+            segments.append(valid)
         }
     }
 
@@ -78,7 +109,10 @@ struct BackpackHistory {
         let now = sample.start
         if let last = segments.last, now < last.end {
             segments.removeAll { $0.start > now }
-            if !segments.isEmpty { segments[segments.count - 1].end = now }
+            if !segments.isEmpty {
+                segments[segments.count - 1].end = now
+                segments[segments.count - 1].stoppedAt = nil
+            }
             active = false
         }
         if active, let last = segments.last, now.timeIntervalSince(last.end) <= 15 {
@@ -95,8 +129,10 @@ struct BackpackHistory {
     }
 
     mutating func end(at now: Date) {
-        if active, let last = segments.last, (0...15).contains(now.timeIntervalSince(last.end)) {
-            segments[segments.count - 1].end = now
+        if active, let last = segments.last, now >= last.end {
+            let i = segments.count - 1
+            if now.timeIntervalSince(last.end) <= 15 { segments[i].end = now }
+            segments[i].stoppedAt = now
         }
         active = false
     }
@@ -114,7 +150,7 @@ struct BackpackHistory {
         }
         let range = DateInterval(start: start, end: end)
         return BackpackReport(start: start, end: end, segments: segments.compactMap { $0.clipped(to: range) },
-                              isLive: active && end == now)
+                              isLive: active && end == now && segments.last.map { (0...15).contains(now.timeIntervalSince($0.end)) } == true)
     }
 }
 

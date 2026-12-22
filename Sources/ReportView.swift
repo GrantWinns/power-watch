@@ -26,7 +26,8 @@ struct BackpackReportView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         HStack(spacing: 22) {
-                            metric("Recorded", duration(report.segments.reduce(0) { $0 + $1.length }))
+                            metric("Recorded", duration(report.recordedSeconds))
+                            metric("Not recorded", duration(report.unrecordedSeconds))
                             metric("Lid closed", duration(report.segments.filter(\.lidClosed).reduce(0) { $0 + $1.length }))
                             metric("Battery", "\(first.startPercent)% → \(last.endPercent)%")
                             Spacer(minLength: 0)
@@ -36,7 +37,7 @@ struct BackpackReportView: View {
                             }
                         }
                         .padding(.horizontal, 4)
-                        ReportTimeline(segments: report.segments, start: first.start, end: last.end)
+                        ReportTimeline(report: report)
                         ReportEvents(report: report)
                     }
                     .padding(16)
@@ -80,10 +81,6 @@ private func duration(_ seconds: TimeInterval) -> String {
     if seconds <= 0 { return "0 min" }
     if seconds < 60 { return "<1 min" }
     return PowerReading.duration(Int(seconds / 60))
-}
-
-private extension BackpackSegment {
-    var length: TimeInterval { max(0, end.timeIntervalSince(start)) }
 }
 
 private enum Reading {
@@ -143,10 +140,14 @@ private enum Track: String, CaseIterable {
     }
 
     func summary(_ segments: [BackpackSegment]) -> String {
-        guard segments.contains(where: { value($0) != .unknown }) else { return "Unknown" }
+        guard segments.contains(where: { $0.length > 0 && value($0) != .unknown }) else { return "Unknown" }
         let issue: Reading = self == .power ? .battery : .offline
         let total = segments.reduce(0.0) { $0 + (value($1) == issue ? $1.length : 0) }
-        if self == .power { return "\(duration(total)) on battery" }
+        if self == .power {
+            let draining = segments.reduce(0.0) { $0 + (value($1) == .draining ? $1.length : 0) }
+            if draining > 0 { return "\(duration(draining)) draining" }
+            return "\(duration(total)) on battery"
+        }
         if total > 0 { return "\(duration(total)) offline" }
         let connected = segments.reduce(0.0) { $0 + (value($1) == .connected ? $1.length : 0) }
         return "\(duration(connected)) online"
@@ -154,15 +155,16 @@ private enum Track: String, CaseIterable {
 }
 
 private struct ReportTimeline: View {
-    let segments: [BackpackSegment]
-    let start: Date
-    let end: Date
+    let report: BackpackReport
+    private var segments: [BackpackSegment] { report.segments }
+    private var start: Date { report.start }
+    private var end: Date { report.end }
     @State private var cursor: CGFloat?
 
     var body: some View {
         let span = max(1, end.timeIntervalSince(start))
         let time = cursor.map { start.addingTimeInterval(span * $0) }
-        let hit = time.flatMap { date in segments.last { $0.start <= date && $0.end >= date } }
+        let hit = time.flatMap { date in segments.last { $0.start <= date && date < $0.end } }
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 ForEach([Reading.connected, .external, .battery, .offline, .unknown], id: \.self) { reading in
@@ -173,15 +175,31 @@ private struct ReportTimeline: View {
                 }
             }
             .font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                Label("Not monitoring", systemImage: "rectangle.fill").foregroundStyle(.secondary)
+                Label("No readings", systemImage: "rectangle.dashed").foregroundStyle(.secondary)
+            }
+            .font(.caption)
             ForEach(Track.allCases, id: \.self) { track in
                 HStack {
                     Text(track.rawValue).fontWeight(.medium).frame(width: 60, alignment: .leading)
                     GeometryReader { g in
                         Canvas { context, size in
                             let scale = size.width / span
-                            for s in segments {
+                            for (index, s) in segments.enumerated() {
+                                // Shade only confirmed inactive gaps; blind gaps stay empty.
+                                if let stoppedAt = s.stoppedAt {
+                                    let gapStart = max(start, stoppedAt)
+                                    let gapEnd = index + 1 < segments.count ? segments[index + 1].start : end
+                                    if gapEnd > gapStart {
+                                        let rect = CGRect(x: gapStart.timeIntervalSince(start) * scale, y: 0,
+                                                          width: gapEnd.timeIntervalSince(gapStart) * scale, height: size.height)
+                                        context.fill(Path(rect), with: .color(.secondary.opacity(0.13)))
+                                    }
+                                }
+                                guard s.length > 0 else { continue }
                                 let x = s.start.timeIntervalSince(start) * scale
-                                let rect = CGRect(x: x, y: 0, width: max(1, s.length * scale), height: size.height)
+                                let rect = CGRect(x: x, y: 0, width: s.length * scale, height: size.height)
                                 context.fill(Path(rect), with: .color(track.value(s).color))
                             }
                         }
@@ -198,7 +216,7 @@ private struct ReportTimeline: View {
                         }
                     }
                     .frame(height: 14)
-                    Text(time == nil ? track.summary(segments) : hit.map { track.value($0).label } ?? "No recording")
+                    Text(time == nil ? track.summary(segments) : hit.map { track.value($0).label } ?? time.map { report.coverage(at: $0).rawValue } ?? "No readings")
                         .font(.callout).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
                         .frame(width: 141, alignment: .trailing)
                 }
@@ -214,7 +232,7 @@ private struct ReportTimeline: View {
             .font(.caption).monospacedDigit().foregroundStyle(.secondary)
             .padding(.leading, 68).padding(.trailing, 149)
             Divider()
-            Text("Gaps are unrecorded. Codex and Claude show the last connection event observed, which can differ from task status.")
+            Text("Only recorded time counts toward the totals. Not monitoring means a recorded Backpack stop; no readings may mean Backpack was off or sampling was interrupted. Unknown is a recorded but unavailable signal. Codex and Claude show the last connection event, not task status.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .powerPanel()
@@ -229,11 +247,12 @@ private struct ReportEvents: View {
             Text("Activity").font(.headline)
             ForEach(report.segments.indices.reversed(), id: \.self) { i in
                 let s = report.segments[i]
-                if i + 1 < report.segments.count ? s.end < report.segments[i + 1].start : !report.isLive {
+                if let stop = s.stoppedAt { row(stop, "Monitoring stopped", s.endPercent) }
+                if s.stoppedAt != s.end, i + 1 < report.segments.count ? s.end < report.segments[i + 1].start : !report.isLive {
                     row(s.end, "Last reading", s.endPercent)
                 }
                 let prior = i > 0 ? report.segments[i - 1] : nil
-                let changes = changes(s, from: prior?.end == s.start ? prior : nil)
+                let changes = changes(s, from: prior?.end == s.start && prior?.stoppedAt == nil ? prior : nil)
                 if !changes.isEmpty { row(s.start, changes, s.startPercent) }
             }
         }

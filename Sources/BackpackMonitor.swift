@@ -1,27 +1,30 @@
 import Foundation
 import Observation
 
-/// Two sustained minutes offline on Wi-Fi before one configuration hint.
+/// Two sustained minutes offline on Wi-Fi before a configuration hint, then retry after the cooldown.
 /// Loss of a route, an unconfirmed failure or a gap cannot trigger a repair.
 struct RecoveryPolicy {
     private var since: Date?
     private var lastSample: Date?
-    private var attempted = false
     private var lastAttempt: Date?
 
     mutating func shouldRefresh(eligible: Bool, now: Date) -> Bool {
         defer { lastSample = now }
         if !eligible || lastSample.map({ !(0...15).contains(now.timeIntervalSince($0)) }) == true {
             since = nil
-            attempted = false
         }
         guard eligible else { return false }
         if since == nil { since = now }
-        guard !attempted, let since, now.timeIntervalSince(since) >= 120,
+        guard let since, now.timeIntervalSince(since) >= 120,
               lastAttempt.map({ now.timeIntervalSince($0) >= 900 }) ?? true else { return false }
-        attempted = true
         lastAttempt = now
         return true
+    }
+
+    // The helper starts its own cooldown after completing the request.
+    // Anchor our cooldown to the reply, not the earlier dispatch time.
+    mutating func finished(now: Date) {
+        lastAttempt = now
     }
 }
 
@@ -164,6 +167,7 @@ final class BackpackMonitor {
                                   && route.online && route.kind == "Wi-Fi", now: now) {
             awake.refreshWiFi { [weak self, session] sent in
                 guard let self, session == self.session else { return }
+                self.recovery.finished(now: .now)
                 self.lastRefresh = sent
                 self.refreshEvent = sent
                 if sent && self.checkInternet { self.internet.checkNow() }
@@ -214,9 +218,7 @@ final class BackpackMonitor {
         let night = history.report(overnight: true, now: now)
         let seconds = night.segments.reduce(0.0) { $0 + $1.end.timeIntervalSince($1.start) }
         guard seconds >= 3600 else { return }
-        let interrupted = night.segments.contains {
-            $0.internet == .offline || $0.codex == .disconnected || $0.claude == .disconnected
-        }
+        let interrupted = night.hasInterruption
         Notifier.post(id: "backpack.morning", title: "Overnight report ready",
                       body: interrupted ? "Connection interruptions detected. Review the timeline before resuming work."
                       : "Review last night’s power and connection history.")

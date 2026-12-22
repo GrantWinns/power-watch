@@ -55,6 +55,51 @@ struct ReportTests {
             if policy.shouldRefresh(eligible: t != 200, now: zero + Double(t)) { requests.append(t) }
         }
         precondition(requests == [120, 1020])
+        var sustained = RecoveryPolicy()
+        var repeated: [Int] = []
+        for t in stride(from: 0, through: 3600, by: 5) {
+            if sustained.shouldRefresh(eligible: true, now: zero + Double(t)) { repeated.append(t) }
+        }
+        precondition(repeated == [120, 1020, 1920, 2820])
+        precondition(!sustained.shouldRefresh(eligible: true, now: zero + 5000))
+        for t in stride(from: 5005, to: 5120, by: 5) {
+            precondition(!sustained.shouldRefresh(eligible: true, now: zero + Double(t)))
+        }
+        precondition(sustained.shouldRefresh(eligible: true, now: zero + 5120))
+        var completion = RecoveryPolicy()
+        for t in stride(from: 0, to: 120, by: 5) {
+            precondition(!completion.shouldRefresh(eligible: true, now: zero + Double(t)))
+        }
+        precondition(completion.shouldRefresh(eligible: true, now: zero + 120))
+        completion.finished(now: zero + 122)
+        for t in stride(from: 125, through: 1020, by: 5) {
+            precondition(!completion.shouldRefresh(eligible: true, now: zero + Double(t)))
+        }
+        precondition(completion.shouldRefresh(eligible: true, now: zero + 1025))
+        var coverage = BackpackHistory()
+        var online = sample(0, .online)
+        online.claude = .connected
+        _ = coverage.observe(online)
+        online.start = zero + 5
+        online.end = online.start
+        _ = coverage.observe(online)
+        coverage.end(at: zero + 10)
+        _ = coverage.observe(sample(100, .offline))
+        _ = coverage.observe(sample(200, .online))
+        let gaps = coverage.report(overnight: false, now: zero + 200, calendar: local)
+        precondition(gaps.coverage(at: zero - 5) == .unrecorded)
+        precondition(gaps.coverage(at: zero + 5) == .recorded)
+        precondition(gaps.coverage(at: zero + 50) == .notMonitoring)
+        precondition(gaps.coverage(at: zero + 150) == .unrecorded)
+        precondition(gaps.recordedSeconds == 10)
+        precondition(gaps.unrecordedSeconds == 86400 - 10)
+        precondition(!gaps.hasInterruption) // an isolated zero-duration reading
+        precondition(!coverage.report(overnight: false, now: zero + 216).isLive)
+        let restoredGaps = BackpackHistory(data: try JSONEncoder().encode(coverage.segments), now: zero + 200)
+        precondition(restoredGaps.report(overnight: false, now: zero + 200).coverage(at: zero + 50) == .notMonitoring)
+        precondition(report.hasInterruption)
+        precondition(report.coverage(at: zero + 75) == .unrecorded)
+        precondition(report.coverage(at: zero + 130) == .notMonitoring)
         precondition(!policy.shouldRefresh(eligible: true, now: zero + 5000)) // blind gap
         precondition(!policy.shouldRefresh(eligible: false, now: zero + 5005))
         print("Backpack report, retention, recovery and erase tests passed")

@@ -152,7 +152,7 @@ struct SettingsView: View {
             }
             Toggle("Automatically refresh Wi-Fi", isOn: $b.repairWiFi)
                 .disabled(!b.checkInternet)
-            Text("After two minutes offline, ask macOS to refresh built-in Wi-Fi. Skips tunnel routes. Limited to once every 15 minutes.")
+            Text("After two minutes offline, ask macOS to refresh built-in Wi-Fi. Skips tunnel routes. Retries persistent outages at most once every 15 minutes.")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("Track Codex and Claude connections", isOn: $b.watchAgents)
             Text("Reads new connection events from local desktop app logs. Reports store status changes only. Task progress stays private.")
