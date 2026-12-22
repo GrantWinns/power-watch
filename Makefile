@@ -1,7 +1,16 @@
-.PHONY: check ship
+.PHONY: check archive ship
 
 check:
 	zsh ./build.sh --check
+
+# A portable local build even on Macs where creating a disk image is restricted.
+archive: check
+	mkdir -p dist
+	ditto -c -k --keepParent "build/Power Watch.app" build/PowerWatch.zip
+	ditto -x -k build/PowerWatch.zip build/unpacked
+	codesign --verify --deep --strict "build/unpacked/Power Watch.app"
+	mv build/PowerWatch.zip "dist/PowerWatch-$$(cat VERSION).zip"
+	shasum -a 256 "dist/PowerWatch-$$(cat VERSION).zip"
 
 # Test exactly the commit being pushed. Leave staging and commits to the author.
 ship:

@@ -29,7 +29,7 @@ if [[ ${1:-} == --ci ]]; then
     done
   done
   codesign --verify --deep --strict "$STAGE/$NAME.app"
-  hdiutil create -quiet -volname "$NAME" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+  hdiutil create -volname "$NAME" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
   hdiutil verify "$DMG"
   shasum -a 256 "$DMG"
   exit 0
