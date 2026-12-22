@@ -179,7 +179,13 @@ Power Watch starts when you log in. It shows only in the menu bar. To stop this,
 
 ## Build from the source code
 
-Xcode is necessary.
+Install Xcode and its command-line tools. Run these commands from the repository root.
+
+- **Build and test** with `make check`. This creates a universal app and runs all six test suites without installing the app or stopping a running session.
+- **Send a committed change for review** with `make ship` on a clean `codex/*` branch. It runs the local checks, pushes the tested commit to the same branch on origin, and confirms its SHA. It leaves commits, merges and public releases up to you. Use your existing Git credentials, or sign in once with `gh auth login` and configure Git with `gh auth setup-git`.
+- **Download a review build** from the macOS run in the repository’s Actions tab. Pushes to `codex/*` and `main` trigger a clean build and tests on macOS. A passing run saves a verified, ad hoc signed disk image for seven days. Pull requests targeting main run the same checks without uploading an artifact. These checks use no developer certificate or repository secrets.
+
+For individual steps, use the scripts below.
 
 ```bash
 zsh ./build.sh --no-install  # build the universal app with its embedded helper
@@ -190,7 +196,8 @@ zsh ./Tests/backpack-power.sh   # simulate charger loss, drain and recovery
 zsh ./Tests/agent-connections.sh  # test synthetic desktop connection events
 zsh ./Tests/updates.sh       # test release checks and notifications offline
 zsh ./build.sh               # build and install in ~/Applications
-zsh ./package.sh             # build the disk image in dist/
+zsh ./package.sh             # build the disk image in dist/ with a Finder layout
+zsh ./package.sh --ci        # verify and package without mounting or opening Finder
 ```
 
 For release notifications, publish a stable GitHub release tagged `vX.Y.Z` or `X.Y.Z` with the matching `PowerWatch-X.Y.Z.dmg` from `package.sh`. A branch or tag on its own does not trigger an update. The app never runs downloaded code automatically.

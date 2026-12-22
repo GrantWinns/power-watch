@@ -4,17 +4,36 @@ set -euo pipefail
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 cd "${0:A:h}"
 
-zsh ./build.sh --no-install
+case "$*" in
+  "") zsh ./build.sh --no-install ;;
+  --ci) zsh ./build.sh --check ;;
+  *) echo "Usage: zsh ./package.sh [--ci]" >&2; exit 64 ;;
+esac
 VERSION=$(cat VERSION)
 NAME="Power Watch"
 DMG="dist/PowerWatch-$VERSION.dmg"
 STAGE=build/dmg
 RW=build/rw.dmg
 
-rm -rf "$STAGE" dist "$RW" && mkdir -p "$STAGE" dist
+mkdir -p "$STAGE" dist
 cp -R "build/$NAME.app" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 cp "Packaging/How to open.txt" "$STAGE/"
+
+# Build servers have no Finder session. Package the same tested app without
+# mounting the disk image or requesting permission to automate Finder.
+if [[ ${1:-} == --ci ]]; then
+  for exe in "MacOS/PowerWatch" "Helpers/local.powerwatch.backpack"; do
+    for arch in arm64 x86_64; do
+      lipo "$STAGE/$NAME.app/Contents/$exe" -verify_arch "$arch"
+    done
+  done
+  codesign --verify --deep --strict "$STAGE/$NAME.app"
+  hdiutil create -quiet -volname "$NAME" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+  hdiutil verify "$DMG"
+  shasum -a 256 "$DMG"
+  exit 0
+fi
 
 # Window background (1x + 2x in one TIFF), in a hidden folder.
 mkdir -p "$STAGE/.background"
@@ -52,6 +71,6 @@ OSA
 
 sync
 hdiutil detach -quiet "$MOUNT"
-hdiutil convert -quiet "$RW" -format UDZO -imagekey zlib-level=9 -o "$DMG"
+hdiutil convert -quiet -ov "$RW" -format UDZO -imagekey zlib-level=9 -o "$DMG"
 rm -f "$RW"
 echo "Disk image: $DMG ($(du -h "$DMG" | cut -f1))"
